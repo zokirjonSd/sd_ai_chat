@@ -1,0 +1,65 @@
+{% extends "base.html" %}
+{% block title %}Choose an AI{% endblock %}
+
+{% block content %}
+<h1>Choose an AI</h1>
+<p class="lede">Use your own account. The key stays in memory on this server and
+is never written to disk.</p>
+
+{% if probes %}
+<div class="alert warn">
+  <strong>Security filter check failed.</strong>
+  <ul class="probes">
+    {% for p in probes %}
+    <li class="{{ 'ok' if p.ok else 'bad' }}">
+      {{ p.label }} — expected <code>{{ p.expected }}</code>,
+      got <code>{{ p.got }}</code>
+    </li>
+    {% endfor %}
+  </ul>
+  <p class="fineprint">Every question is screened by a filter agent before it
+  reaches your database. That agent needs a model that returns reliable
+  structured output, so this app will not run on a model that fails the check.</p>
+</div>
+{% endif %}
+
+{% if not providers %}
+<p class="alert error">No provider SDK is installed. Run
+  <code>pip install -r requirements.txt</code>.</p>
+{% else %}
+<form method="post" action="/setup/ai" id="ai-form">
+  <label for="provider">Provider</label>
+  <select name="provider" id="provider" required>
+    {% for p in providers %}
+    <option value="{{ p.id }}"
+            data-hint="{{ p.key_hint }}"
+            {% if chosen and chosen.provider == p.id %}selected{% endif %}>
+      {{ p.label }}
+    </option>
+    {% endfor %}
+  </select>
+
+  <label for="api_key">API key</label>
+  <div class="row">
+    <input type="password" name="api_key" id="api_key" required
+           autocomplete="off" spellcheck="false"
+           placeholder="{{ providers[0].key_hint }}">
+    <button type="button" id="load-models" class="secondary">Load models</button>
+  </div>
+  <p class="hint" id="key-status"></p>
+
+  <label for="model">Model</label>
+  <select name="model" id="model" required disabled>
+    <option value="">Load models first</option>
+  </select>
+
+  <button type="submit" id="continue" disabled>Continue</button>
+  <p class="fineprint">Continuing runs two quick test questions through the
+  filter agent to confirm this model can screen requests properly.</p>
+</form>
+{% endif %}
+{% endblock %}
+
+{% block scripts %}
+<script src="/static/setup.js"></script>
+{% endblock %}

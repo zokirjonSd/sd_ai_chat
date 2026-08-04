@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}Data Chat{% endblock %}</title>
+  <link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+<header class="topbar">
+  <span class="brand">Data Chat</span>
+  {% if step and step < 4 %}
+  <ol class="steps" aria-label="Setup progress">
+    <li class="{{ 'on' if step == 1 else 'done' if step > 1 }}">AI</li>
+    <li class="{{ 'on' if step == 2 else 'done' if step > 2 }}">Database</li>
+    <li class="{{ 'on' if step == 3 else 'done' if step > 3 }}">Tables</li>
+  </ol>
+  {% endif %}
+  <form method="post" action="/reset" class="reset">
+    <button type="submit" class="link">Start over</button>
+  </form>
+</header>
+
+<main class="{% block main_class %}narrow{% endblock %}">
+  {% if error %}<p class="alert error">{{ error }}</p>{% endif %}
+  {% block content %}{% endblock %}
+</main>
+
+{% block scripts %}{% endblock %}
+</body>
+</html>

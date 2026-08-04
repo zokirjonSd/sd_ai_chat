@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% block title %}Chat{% endblock %}
+{% block main_class %}chat{% endblock %}
+
+{% block content %}
+<div class="chat-meta">
+  <label class="check inline">
+    <input type="checkbox" id="show-debug"> Show details
+  </label>
+</div>
+
+<ol id="log" class="log" aria-live="polite">
+  <li class="msg bot">
+    <div class="bubble">
+      {{ greeting }}
+    </div>
+  </li>
+</ol>
+
+<form id="composer" class="composer">
+  <input id="message" name="message" autocomplete="off" required
+         placeholder="Savolingizni yozing…" aria-label="Your question">
+  <button type="submit" id="send">Send</button>
+</form>
+{% endblock %}
+
+{% block scripts %}
+<script type="module" src="/static/chat.js"></script>
+{% endblock %}
