@@ -1,0 +1,36 @@
+"""Agent tuning. Env prefix: AGENTS_"""
+
+from __future__ import annotations
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class AgentsConfig(BaseSettings):
+    model_config = SettingsConfigDict(env_prefix="AGENTS_", env_file=".env", extra="ignore")
+
+    # Reasoning depth per agent, mapped to each provider's own control.
+    GUARD_EFFORT: str = "low"
+    ROUTER_EFFORT: str = "low"
+    SQL_EFFORT: str = "medium"
+    RESPONDER_EFFORT: str = "low"
+
+    # The whole conversation is kept. What is *sent* is bounded by size rather
+    # than by a turn count, because a turn count is an arbitrary number that
+    # cuts off a reference to something said earlier for no reason a user can
+    # see. These budgets are generous: a normal chat never reaches them, and a
+    # very long one degrades by dropping its oldest turns instead of breaking.
+    # How much of each past reply the guard is reminded of.
+    ANSWER_RECALL_CHARS: int = 300
+    HISTORY_CHARS: int = 6000  # ~1.5k tokens of prior questions, ~60+ turns
+    SQL_HISTORY_CHARS: int = 4000  # past SQL is bulkier, so a tighter budget
+
+    # A backstop against a session that is never closed. Far above any real
+    # conversation; it exists so memory cannot grow without limit.
+    MAX_TURNS: int = 500
+
+    # Ceiling on tables described to the SQL agent after foreign-key expansion.
+    # Each one costs context and widens the space of wrong joins.
+    MAX_ROUTED_TABLES: int = 12
+
+
+agents_settings = AgentsConfig()
