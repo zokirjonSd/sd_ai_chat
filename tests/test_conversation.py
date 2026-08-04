@@ -178,7 +178,7 @@ class TestAgreeingToAnOffer:
         from src.agents import guard
 
         system = guard._system()
-        assert "AGREEING TO AN OFFER" in system
+        assert "AGREEING TO A QUESTION YOU ASKED" in system
         assert "great, ask me your question" in system
 
     def test_a_conversational_reply_is_remembered(self, ready_client):
@@ -189,3 +189,25 @@ class TestAgreeingToAnOffer:
         turns = [t for entry in store._items.values() for t in entry.ctx.turns]
         assert turns, "a conversational turn was not remembered at all"
         assert any(t.answer for t in turns)
+
+
+class TestNoUnsolicitedOffers:
+    """"Would you like me to show X instead?" is not helpfulness.
+
+    The user has to answer that question before they can ask their own, and if
+    they agree, the thread continues on a question they never chose.
+    """
+
+    def test_the_responder_is_told_to_stop_after_an_empty_result(self):
+        from src.agents import prompts
+
+        system = prompts.RESPONDER
+        assert "do not offer to show something else" in system
+        assert "offer a nearby question" not in system  # the rule that caused it
+
+    def test_the_guard_is_told_not_to_offer(self):
+        from src.agents import guard
+
+        system = guard._system()
+        assert "NEVER OFFER TO DO SOMETHING ELSE" in system
+        assert "do not offer an alternative" in system
