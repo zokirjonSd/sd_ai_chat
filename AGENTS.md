@@ -120,6 +120,9 @@ inferred from a failure; the file is the mechanism by which a fact discovered
 once does not have to be discovered twice. Point a new database at the app and
 the structural knowledge comes with it — the local file starts empty.
 
+Cost and accuracy work — measured token budget per stage, how to prepare a
+database for this, and how to evaluate changes — is in [docs/optimization.md](docs/optimization.md).
+
 ## Paging
 
 Nobody can know how much a question returns before asking it, so **every data answer says
