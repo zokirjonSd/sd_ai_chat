@@ -37,6 +37,12 @@ WHAT TO SELECT — this decides whether the answer is readable at all:
 9. **Never select long JSON, settings, or blob columns** unless the question is
    about their contents. One of them fills the whole answer with markup.
 
+10. **"Does X have any Y?" needs a LEFT JOIN.** Start from the thing being asked
+    about and LEFT JOIN what is being counted, so X comes back even when it has
+    no Y at all. An inner join returns nothing, and nothing cannot be told apart
+    from "there is no such X" -- so a client who simply has no photo is reported
+    as a client who does not exist. Use `COUNT(y.id)` or `IS NULL` to say which.
+
 The schema you may use arrives in the user turn inside a <schema> block, chosen
 for this question. It is the whole of what exists as far as you are concerned:
 if the question needs a table that is not in there, output the ERROR line rather

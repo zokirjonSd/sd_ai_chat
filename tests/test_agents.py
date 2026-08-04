@@ -35,3 +35,26 @@ class TestWhatTheSqlAgentSelects:
         system = prompts.SQL_WRITER
         assert "Return names, not keys" in system
         assert "Select only what was asked" in system
+
+
+class TestEmptyResults:
+    """An empty result is still a question that deserves an answer.
+
+    "Nothing found for your request" repeats the question back as a failure.
+    The person asked whether a client has a photo; the answer is that they do
+    not, named and stated.
+    """
+
+    def test_the_responder_is_told_to_answer_the_actual_question(self):
+        from src.agents import prompts
+
+        system = prompts.RESPONDER
+        assert "is not an answer" in system
+        assert "question gets a yes or a no" in system
+
+    def test_the_sql_prompt_asks_for_a_left_join_on_existence_questions(self):
+        from src.agents import prompts
+
+        system = prompts.SQL_WRITER
+        assert "LEFT JOIN" in system
+        assert "no such X" in system

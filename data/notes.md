@@ -34,6 +34,10 @@ table the key points at, so a listing needs the join:
 
 ## Joins
 
+- Client photos are `d0_client_photo` (`CLIENT_ID`, `URL`). Most clients have
+  none, so ask with a LEFT JOIN from `d0_client` -- otherwise "has no photo"
+  and "no such client" come back looking identical.
+
 - Orders join clients on `d0_order.CLIENT_ID = d0_client.CLIENT_ID`, and agents
   on `d0_order.AGENT_ID = d0_agent.AGENT_ID`. Do **not** join on `ID` — both
   tables carry an unrelated `ID` column as well.
