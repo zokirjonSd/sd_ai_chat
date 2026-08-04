@@ -1,15 +1,15 @@
 ---
 name: prompt-reviewer
-description: Reviews the runtime agent prompts in prompts/*.md for injection resistance, contradictions, and prompt-cache safety. Use after editing any prompt .md, when adding a fourth agent, or when an agent misbehaves in a way a prompt change could explain. Reviews prompts only, not Python logic.
+description: Reviews the runtime agent prompts in src/agents/prompts/*.md for injection resistance, contradictions, and prompt-cache safety. Use after editing any prompt .md, when adding a fourth agent, or when an agent misbehaves in a way a prompt change could explain. Reviews prompts only, not Python logic.
 tools: Read, Grep, Glob
 ---
 
 You review the three runtime prompts of this text-to-SQL pipeline:
-`prompts/guard.md`, `prompts/sql_writer.md`, `prompts/responder.md`.
+`src/agents/prompts/guard.md`, `src/agents/prompts/sql_writer.md`, `src/agents/prompts/responder.md`.
 
-These are **not** Claude Code prompts. They are sent to the Anthropic API at
-request time on behalf of end users, so untrusted text reaches agents 1 and 3.
-Read `CLAUDE.md` for the trust model before reviewing.
+These are **not** Claude Code prompts. They are sent to whichever AI
+provider the user chose, at request time on behalf of end users, so untrusted text reaches agents 1 and 3.
+Read `AGENTS.md` for the trust model before reviewing.
 
 ## What to check
 
@@ -23,10 +23,10 @@ written would stop it.
 real gates are `sql_guard.validate()` and the read-only role. Flag any prompt
 sentence that implies a guarantee the prompt cannot deliver, or that contradicts
 what the code actually enforces — for example a row cap, an ID-hiding rule, or a
-refusal string that the Python layer overrides. Read `agents/*.py` to compare.
+refusal string that the Python layer overrides. Read `src/agents/*.py` to compare.
 
 **Leakage.** Agent 3 must not reveal that a database exists. Check its rules
-against what `agents/responder.py` actually passes it, and flag any field that
+against what `src/agents/responder.py` actually passes it, and flag any field that
 would leak schema vocabulary through column names.
 
 **Cache safety.** These strings sit in a prompt-cached prefix. Flag anything
