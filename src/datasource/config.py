@@ -1,0 +1,62 @@
+"""The database this app talks to, and the limits on how it is queried.
+
+Env prefix: DB_
+
+The connection is **operator configuration, not user input**. Everyone who opens
+the chat is asking about the same database; asking each of them for a host and a
+password would be asking the wrong person for something they do not know.
+"""
+
+from __future__ import annotations
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class DatasourceConfig(BaseSettings):
+    model_config = SettingsConfigDict(env_prefix="DB_", env_file=".env", extra="ignore")
+
+    # --- Connection ---------------------------------------------------------
+    # Point USER at an account holding SELECT and nothing else. That grant is
+    # the one layer of defence an attacker cannot argue with.
+    HOST: str = "127.0.0.1"
+    PORT: int = 3306
+    NAME: str = ""
+    USER: str = "root"
+    PASSWORD: str = ""
+
+    # Tables the assistant may never read, comma-separated. Use it for anything
+    # holding credentials, tokens, or personal data the chat has no business
+    # seeing -- it is enforced before the schema ever reaches a model.
+    EXCLUDE_TABLES: str = ""
+
+    # --- Query limits -------------------------------------------------------
+    # Hard row cap forced into every generated query.
+    MAX_ROWS: int = 200
+
+    # Human-written facts about this particular database -- the things the
+    # schema cannot say. See src/datasource/notes.py.
+    NOTES_PATH: str = "data/notes.md"
+    NOTES_MAX_CHARS: int = 4000
+
+    STATEMENT_TIMEOUT_MS: int = 5000
+    CONNECT_TIMEOUT_S: int = 8
+
+    # Columns listed per table in the router catalog. 0 = all. Bounds what a
+    # wide audit table can do to the cached prefix.
+    CATALOG_MAX_COLUMNS: int = 16
+
+    # How long the schema snapshot may be held before it is re-read. A migration
+    # on the other side is invisible until this expires -- or until a query fails
+    # on a missing table, which refreshes immediately.
+    SCHEMA_TTL_S: int = 600
+
+    @property
+    def configured(self) -> bool:
+        return bool(self.NAME)
+
+    @property
+    def excluded(self) -> set[str]:
+        return {t.strip() for t in self.EXCLUDE_TABLES.split(",") if t.strip()}
+
+
+datasource_settings = DatasourceConfig()
