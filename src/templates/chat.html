@@ -3,27 +3,30 @@
 {% block main_class %}chat{% endblock %}
 
 {% block content %}
-<div class="chat-meta">
-  <label class="check inline">
-    <input type="checkbox" id="show-debug"> Show details
-  </label>
-</div>
+<aside class="threads" aria-label="Conversations">
+  <button type="button" id="new-chat" class="new-chat">+ Yangi chat</button>
+  <ul id="thread-list" class="thread-list"></ul>
+</aside>
 
-<ol id="log" class="log" aria-live="polite">
-  <li class="msg bot">
-    <div class="bubble">
-      {{ greeting }}
-    </div>
-  </li>
-</ol>
+<section class="thread">
+  <ol id="log" class="log" aria-live="polite">
+    <li class="msg bot">
+      <div class="bubble">{{ greeting }}</div>
+    </li>
+  </ol>
 
-<form id="composer" class="composer">
-  <input id="message" name="message" autocomplete="off" required
-         placeholder="Savolingizni yozing…" aria-label="Your question">
-  <button type="submit" id="send">Send</button>
-</form>
+  <form id="composer" class="composer">
+    <input id="message" name="message" autocomplete="off" required
+           placeholder="Savolingizni yozing…" aria-label="Your question">
+    <button type="submit" id="send">Send</button>
+  </form>
+</section>
 {% endblock %}
 
 {% block scripts %}
+{# Handed to the page as JSON rather than rendered here, so that every message
+   goes through the same safe renderer as a live reply -- one path, one place
+   where escaping can be got right. #}
+<script id="initial-view" type="application/json">{{ view | tojson }}</script>
 <script type="module" src="/static/chat.js"></script>
 {% endblock %}

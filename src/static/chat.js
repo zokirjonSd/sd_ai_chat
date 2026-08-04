@@ -6,6 +6,9 @@ const log = document.getElementById("log");
 const composer = document.getElementById("composer");
 const input = document.getElementById("message");
 const sendButton = document.getElementById("send");
+const threadList = document.getElementById("thread-list");
+const newChatButton = document.getElementById("new-chat");
+const greeting = log.firstElementChild;
 
 // Mirrors the pipeline: guard -> sql -> execute -> respond.
 const STAGES = [
@@ -106,21 +109,6 @@ function addPager(li, data) {
   li.append(bar);
 }
 
-function addDebug(li, data) {
-  if (!data.sql && !data.row_count) return;
-  const box = document.createElement("div");
-  box.className = "debug";
-  const rows = document.createElement("div");
-  rows.textContent = `${data.row_count} row${data.row_count === 1 ? "" : "s"}`;
-  box.append(rows);
-  if (data.sql) {
-    const pre = document.createElement("pre");
-    pre.textContent = data.sql;
-    box.append(pre);
-  }
-  li.querySelector(".bubble").after(box);
-}
-
 async function send({ url = "/api/chat", message = null }) {
   input.disabled = true;
   sendButton.disabled = true;
@@ -145,11 +133,10 @@ async function send({ url = "/api/chat", message = null }) {
     const kind = data.blocked ? "bot blocked" : data.setup_error ? "bot error" : "bot";
     const li = addMessage(data.answer, kind);
     addPager(li, data);
-    addDebug(li, data);
 
     if (data.setup_error) {
       const again = document.createElement("div");
-      again.className = "debug";
+      again.className = "hint";
       again.textContent = "You may need to reconnect. Use “Start over” above.";
       li.append(again);
     }
@@ -174,8 +161,50 @@ composer.addEventListener("submit", (event) => {
   send({ message });
 });
 
-document.getElementById("show-debug")?.addEventListener("change", (event) => {
-  document.body.classList.toggle("debug-on", event.target.checked);
-});
+// ---------- conversations ----------
+
+// The sidebar and the transcript always arrive together, so they cannot drift
+// apart: whatever the server says is open is what gets drawn.
+function applyView(view) {
+  threadList.replaceChildren();
+  for (const thread of view.conversations) {
+    const li = document.createElement("li");
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = thread.active ? "thread-item on" : "thread-item";
+    button.textContent = thread.title;
+    button.addEventListener("click", () => openThread(thread.id));
+    li.append(button);
+    threadList.append(li);
+  }
+
+  log.replaceChildren();
+  if (!view.messages.length) log.append(greeting);
+  for (const message of view.messages) {
+    addMessage(message.text, message.role === "user" ? "user" : "bot");
+  }
+  scroll();
+}
+
+async function openThread(id) {
+  const body = new FormData();
+  body.append("conversation_id", id);
+  await post("/api/chat/open", body);
+}
+
+async function post(url, body) {
+  const res = await fetch(url, { method: "POST", body });
+  if (res.status === 409) {
+    const data = await res.json();
+    window.location.href = data.next || "/";
+    return;
+  }
+  applyView(await res.json());
+}
+
+newChatButton.addEventListener("click", () => post("/api/chat/new", new FormData()));
+
+const initial = document.getElementById("initial-view");
+if (initial) applyView(JSON.parse(initial.textContent));
 
 input.focus();

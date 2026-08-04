@@ -14,8 +14,8 @@ from src.models import CustomModel
 class TurnResult(CustomModel):
     """The outcome of one message.
 
-    `answer` is the only field the user ever sees. `sql` and `row_count` feed the
-    debug drawer; `verdict` and `rows` stay server-side (the CLI prints them).
+    `answer` is the only field the user ever sees. `verdict` and `rows` stay
+    server-side; `sql`, `total` and `offset` drive the pager.
     """
 
     answer: str
@@ -44,3 +44,23 @@ class ChatResponse(CustomModel):
     offset: int
     tables: list[str]
     setup_error: str | None
+
+
+class Message(CustomModel):
+    """One bubble. `text` is what to show, not what any agent was given."""
+
+    role: str  # "user" | "bot"
+    text: str
+
+
+class ConversationInfo(CustomModel):
+    id: str
+    title: str
+    active: bool
+
+
+class ConversationView(CustomModel):
+    """A thread, ready to render: the list down the side and this one's messages."""
+
+    conversations: list[ConversationInfo]
+    messages: list[Message]

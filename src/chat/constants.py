@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from enum import StrEnum
 
+NEXT_PAGE_LABEL = "Ko'proq"
+
 NOTHING_TO_CONTINUE = "There is nothing to continue — ask a question first."
 
 NO_SCHEMA_MATCH = (

@@ -134,14 +134,33 @@ form > button[type=submit] { margin-top: 1.5rem; }
 /* ---------- chat ---------- */
 
 main.chat {
-  max-width: 48rem; margin: 0 auto; padding: 1rem 1.25rem 1.5rem;
-  height: calc(100vh - 3.1rem); display: flex; flex-direction: column;
+  max-width: 66rem; margin: 0 auto; padding: 1rem 1.25rem 1.5rem;
+  height: calc(100vh - 3.1rem); display: grid; gap: 1.25rem;
+  grid-template-columns: 14rem 1fr; align-items: stretch;
 }
-.chat-meta {
-  display: flex; align-items: center; gap: 1rem;
-  color: var(--muted); font-size: .82rem; padding-bottom: .75rem;
+.thread { display: flex; flex-direction: column; min-width: 0; }
+
+/* Past conversations. Newest at the top, because the one you want is nearly
+   always the one you just had. */
+.threads {
+  display: flex; flex-direction: column; gap: .6rem;
+  border-right: 1px solid var(--line); padding-right: 1rem; overflow: hidden;
 }
-.chat-meta .check { margin-left: auto; }
+.new-chat {
+  padding: .45rem .7rem; font: inherit; text-align: left; cursor: pointer;
+  color: var(--ink); background: var(--panel);
+  border: 1px solid var(--line); border-radius: var(--radius);
+}
+.new-chat:hover { border-color: var(--accent); color: var(--accent); }
+.thread-list { list-style: none; margin: 0; padding: 0; overflow-y: auto; }
+.thread-item {
+  display: block; width: 100%; padding: .4rem .55rem; margin-bottom: .15rem;
+  font: inherit; font-size: .85rem; text-align: left; cursor: pointer;
+  color: var(--muted); background: none; border: 0; border-radius: var(--radius);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.thread-item:hover { background: var(--note-bg); color: var(--ink); }
+.thread-item.on { background: var(--note-bg); color: var(--ink); font-weight: 500; }
 
 .log { flex: 1; overflow-y: auto; list-style: none; margin: 0; padding: 0 .25rem; }
 .msg { display: flex; margin-bottom: .9rem; }
@@ -159,12 +178,20 @@ main.chat {
 .stages span.on { opacity: 1; color: var(--accent); font-weight: 500; }
 .stages span.done { opacity: .7; }
 
-.debug { margin-top: .5rem; font-size: .8rem; color: var(--muted); }
-.debug pre { background: var(--bg); border: 1px solid var(--line); }
-body:not(.debug-on) .debug { display: none; }
-
 .composer { display: flex; gap: .5rem; padding-top: .85rem; border-top: 1px solid var(--line); }
 .composer input { flex: 1; }
+
+@media (max-width: 52rem) {
+  /* No room for a sidebar: the thread list becomes a strip above the chat. */
+  main.chat { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }
+  .threads {
+    flex-direction: row; align-items: center; gap: .4rem;
+    border-right: 0; border-bottom: 1px solid var(--line);
+    padding: 0 0 .6rem 0;
+  }
+  .thread-list { display: flex; gap: .3rem; overflow-x: auto; }
+  .thread-item { max-width: 9rem; }
+}
 
 @media (max-width: 34rem) {
   .grid-2 { grid-template-columns: 1fr; }
@@ -218,6 +245,8 @@ body:not(.debug-on) .debug { display: none; }
   border-color: var(--accent);
   color: var(--accent);
 }
+
+.hint { margin-top: .5rem; font-size: .8rem; color: var(--muted); }
 
 .pager .more:disabled {
   opacity: 0.5;

@@ -14,6 +14,7 @@ from src.agents.exceptions import SchemaCannotAnswer
 from src.agents.schemas import Verdict
 from src.chat.constants import (
     GENERIC_ERROR,
+    NEXT_PAGE_LABEL,
     NO_DATABASE,
     NO_SCHEMA_MATCH,
     NOTHING_TO_CONTINUE,
@@ -88,7 +89,15 @@ def ask(ctx: ChatContext, user_input: str) -> TurnResult:
         # returning a fixed English sentence.
         log.info("no tables matched %r: %s", verdict.clean_query, route.reason)
         answer = responder.respond(ctx, user_input, [])
-        ctx.record(Turn(question=verdict.clean_query, sql=None, row_count=0, answer=answer))
+        ctx.record(
+            Turn(
+                question=verdict.clean_query,
+                sql=None,
+                row_count=0,
+                answer=answer,
+                display=user_input,
+            )
+        )
         return TurnResult(answer=answer, stage=Stage.ROUTE, verdict=verdict)
 
     log.info("routed to %s (%s)", route.names, route.reason)
@@ -133,7 +142,16 @@ def ask(ctx: ChatContext, user_input: str) -> TurnResult:
     total = _total_rows(safe, rows, offset=0)
     answer = responder.respond(ctx, user_input, rows, shown=len(rows), total=total, offset=0)
 
-    ctx.record(Turn(question=verdict.clean_query, sql=safe.sql, row_count=len(rows), answer=answer))
+    ctx.record(
+        Turn(
+            question=verdict.clean_query,
+            sql=safe.sql,
+            row_count=len(rows),
+            answer=answer,
+            tables=route.names,
+            display=user_input,
+        )
+    )
     ctx.last_page = Page(
         question=verdict.clean_query,
         sql=safe.sql,
@@ -217,7 +235,15 @@ def next_page(ctx: ChatContext, verdict: Verdict | None = None) -> TurnResult:
     answer = responder.respond(
         ctx, page.question, rows, shown=len(rows), total=total, offset=offset
     )
-    ctx.record(Turn(question=page.question, sql=page.sql, row_count=len(rows), answer=answer))
+    ctx.record(
+        Turn(
+            question=page.question,
+            sql=page.sql,
+            row_count=len(rows),
+            answer=answer,
+            display=NEXT_PAGE_LABEL,
+        )
+    )
     ctx.last_page = Page(
         question=page.question,
         sql=page.sql,

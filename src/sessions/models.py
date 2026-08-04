@@ -10,9 +10,12 @@ between users.
 
 from __future__ import annotations
 
+import time
+import uuid
 from dataclasses import dataclass, field
 
 from src.agents.config import agents_settings
+from src.sessions.config import session_settings
 
 
 @dataclass(frozen=True)
@@ -27,6 +30,11 @@ class Turn:
     question: str  # the guard's cleaned question, never the raw input
     sql: str | None
     row_count: int
+    # What the user actually typed, kept ONLY to redraw the conversation when
+    # they come back to it. It is never handed to an agent -- `question` is the
+    # cleaned form and the one every prompt uses. Feeding this back would give a
+    # prompt injection a second chance on a later turn.
+    display: str = ""
     # What the assistant said back. Needed because a conversation is a pair of
     # voices: when the reply was "shall I show you the top months instead?", a
     # bare "yes" means nothing without it, and the assistant answers its own
@@ -75,14 +83,83 @@ class Page:
 
 
 @dataclass
+class Conversation:
+    """One thread of talk, with its own memory.
+
+    Separate threads matter more here than in an ordinary chat app: context is
+    what makes "and last month?" resolvable, and the same property makes an
+    unrelated question inherit the wrong subject. A new conversation is the
+    user saying "forget that, this is something else".
+    """
+
+    id: str
+    title: str = ""
+    turns: list[Turn] = field(default_factory=list)
+    last_page: Page | None = None
+    started_at: float = field(default_factory=time.time)
+
+    def record(self, turn: Turn) -> None:
+        self.turns.append(turn)
+        if len(self.turns) > agents_settings.MAX_TURNS:
+            del self.turns[: -agents_settings.MAX_TURNS]
+        if not self.title:
+            self.title = _title(turn.display or turn.question)
+
+
+def _title(text: str) -> str:
+    """A sidebar label: the first thing asked, short enough to read at a glance."""
+    flat = " ".join(text.split())
+    return flat if len(flat) <= _TITLE_CHARS else flat[: _TITLE_CHARS - 1].rstrip() + "…"
+
+
+_TITLE_CHARS = 42
+
+
+@dataclass
 class ChatContext:
-    """One user's session: which AI, and what they have asked so far."""
+    """One user's session: which AI, and the conversations they have had."""
 
     provider_id: str = ""
     api_key: str = ""
     model: str = ""
-    turns: list[Turn] = field(default_factory=list)
-    last_page: Page | None = None
+    conversations: list[Conversation] = field(default_factory=list)
+    active_id: str = ""
+
+    # Everything below keeps the pipeline talking to "the conversation" rather
+    # than to a list of them. The agents never learned there is more than one.
+
+    @property
+    def active(self) -> Conversation:
+        for conversation in self.conversations:
+            if conversation.id == self.active_id:
+                return conversation
+        return self.start_conversation()
+
+    def start_conversation(self) -> Conversation:
+        conversation = Conversation(id=uuid.uuid4().hex[:12])
+        self.conversations.append(conversation)
+        self.active_id = conversation.id
+        del self.conversations[: -session_settings.MAX_CONVERSATIONS]
+        return conversation
+
+    def open_conversation(self, conversation_id: str) -> bool:
+        """Switch to an existing thread. False when it is not one of ours."""
+        if any(c.id == conversation_id for c in self.conversations):
+            self.active_id = conversation_id
+            return True
+        return False
+
+    @property
+    def turns(self) -> list[Turn]:
+        return self.active.turns
+
+    @property
+    def last_page(self) -> Page | None:
+        return self.active.last_page
+
+    @last_page.setter
+    def last_page(self, page: Page | None) -> None:
+        self.active.last_page = page
 
     @property
     def ai_ready(self) -> bool:
@@ -95,14 +172,12 @@ class ChatContext:
         return self.ai_ready
 
     def record(self, turn: Turn) -> None:
-        """Remember a completed turn.
+        """Remember a completed turn in the conversation it belongs to.
 
         The whole conversation is kept. Only a runaway session is trimmed, and
         only at a bound far above any real chat.
         """
-        self.turns.append(turn)
-        if len(self.turns) > agents_settings.MAX_TURNS:
-            del self.turns[: -agents_settings.MAX_TURNS]
+        self.active.record(turn)
 
     def recent_questions(self) -> list[str]:
         """Prior questions, oldest first, as many as the budget allows.
