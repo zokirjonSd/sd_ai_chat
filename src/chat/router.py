@@ -53,7 +53,7 @@ def chat_page(request: Request, session: CurrentSession):
 )
 def ask(session: ReadySession, message: Annotated[str, Form()]) -> ChatResponse:
     result = service.ask(session.ctx, message)
-    return ChatResponse(**result.model_dump())
+    return ChatResponse(**result.model_dump(), conversations=_threads(session.ctx))
 
 
 @router.post(
@@ -65,18 +65,21 @@ def ask(session: ReadySession, message: Annotated[str, Form()]) -> ChatResponse:
 )
 def more(session: ReadySession) -> ChatResponse:
     result = service.next_page(session.ctx)
-    return ChatResponse(**result.model_dump())
+    return ChatResponse(**result.model_dump(), conversations=_threads(session.ctx))
 
 
-def _view(ctx) -> ConversationView:
-    """The sidebar plus the open thread, as the browser needs them.
-
-    Newest first: the thread someone wants is nearly always one they just had.
-    """
-    conversations = [
+def _threads(ctx) -> list[ConversationInfo]:
+    """The sidebar. Newest first: the thread someone wants is nearly always one
+    they just had."""
+    return [
         ConversationInfo(id=c.id, title=c.title or "New chat", active=c.id == ctx.active_id)
         for c in reversed(ctx.conversations)
     ]
+
+
+def _view(ctx) -> ConversationView:
+    """The sidebar plus the open thread, as the browser needs them."""
+    conversations = _threads(ctx)
     messages: list[Message] = []
     for turn in ctx.turns:
         # `display` is what they typed; `question` is the cleaned form and only

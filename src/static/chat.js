@@ -133,6 +133,9 @@ async function send({ url = "/api/chat", message = null }) {
     const kind = data.blocked ? "bot blocked" : data.setup_error ? "bot error" : "bot";
     const li = addMessage(data.answer, kind);
     addPager(li, data);
+    // The reply carries the sidebar with it: the first question is what titles
+    // the thread, so this is the moment "New chat" becomes the question.
+    renderThreads(data.conversations);
 
     if (data.setup_error) {
       const again = document.createElement("div");
@@ -165,9 +168,10 @@ composer.addEventListener("submit", (event) => {
 
 // The sidebar and the transcript always arrive together, so they cannot drift
 // apart: whatever the server says is open is what gets drawn.
-function applyView(view) {
+function renderThreads(threads) {
+  if (!threads) return;
   threadList.replaceChildren();
-  for (const thread of view.conversations) {
+  for (const thread of threads) {
     const li = document.createElement("li");
     const button = document.createElement("button");
     button.type = "button";
@@ -177,7 +181,10 @@ function applyView(view) {
     li.append(button);
     threadList.append(li);
   }
+}
 
+function applyView(view) {
+  renderThreads(view.conversations);
   log.replaceChildren();
   if (!view.messages.length) log.append(greeting);
   for (const message of view.messages) {

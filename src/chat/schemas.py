@@ -32,6 +32,12 @@ class TurnResult(CustomModel):
     rows: list[dict[str, Any]] = Field(default_factory=list, exclude=True)
 
 
+class ConversationInfo(CustomModel):
+    id: str
+    title: str
+    active: bool
+
+
 class ChatResponse(CustomModel):
     """What POST /api/chat returns."""
 
@@ -44,6 +50,11 @@ class ChatResponse(CustomModel):
     offset: int
     tables: list[str]
     setup_error: str | None
+    # The sidebar travels with every reply. A conversation is titled by its
+    # first question, so the title only exists once that question has been
+    # answered -- and without this the list still said "New chat" until the
+    # page was reloaded.
+    conversations: list[ConversationInfo] = Field(default_factory=list)
 
 
 class Message(CustomModel):
@@ -51,12 +62,6 @@ class Message(CustomModel):
 
     role: str  # "user" | "bot"
     text: str
-
-
-class ConversationInfo(CustomModel):
-    id: str
-    title: str
-    active: bool
 
 
 class ConversationView(CustomModel):

@@ -288,3 +288,20 @@ def test_routed_tables_are_remembered_for_the_next_question(ready_client: TestCl
     ask(ready_client, "Show me every customer")
     turns = [t for entry in store._items.values() for t in entry.ctx.turns]
     assert any(t.tables for t in turns)
+
+
+def test_the_sidebar_is_titled_as_soon_as_the_first_question_is_answered(
+    ready_client: TestClient,
+):
+    """The title comes from the first question, so it only exists after the
+    first reply. Sending it with the reply is what stops the list reading
+    "New chat" until the page happens to be reloaded."""
+    body = ask(ready_client, "Show me every customer")
+    assert body["conversations"][0]["title"] == "Show me every customer"
+    assert body["conversations"][0]["active"] is True
+
+
+def test_a_conversational_turn_titles_the_thread_too(ready_client: TestClient):
+    """"Salom" is a real first message, not a non-event."""
+    body = ask(ready_client, "salom")
+    assert body["conversations"][0]["title"] == "salom"

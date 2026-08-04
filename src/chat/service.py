@@ -56,7 +56,13 @@ def ask(ctx: ChatContext, user_input: str) -> TurnResult:
         # still remembered: a reply that offered something ("shall I show the
         # top months instead?") is what makes the next "yes" mean anything.
         ctx.record(
-            Turn(question=verdict.clean_query, sql=None, row_count=0, answer=verdict.message)
+            Turn(
+                question=verdict.clean_query,
+                sql=None,
+                row_count=0,
+                answer=verdict.message,
+                display=user_input,
+            )
         )
         return TurnResult(answer=verdict.message, stage=Stage.DONE, verdict=verdict)
 
