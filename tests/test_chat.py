@@ -29,6 +29,65 @@ class TestHappyPath:
         assert "Ann" in body["answer"]
         assert "SELECT" in body["sql"]
 
+    def test_the_answering_agent_is_sent_a_sample_but_the_answer_is_complete(
+        self, ready_client: TestClient, provider: FakeProvider, monkeypatch: pytest.MonkeyPatch
+    ):
+        """The model writes the sentence; the table is drawn from every row.
+
+        This is the whole point of the change: 200 rows no longer go through a
+        language model on their way to the screen.
+        """
+        from src.agents.config import agents_settings
+
+        rows = [{"full_name": f"Name {i}", "town": "Tashkent"} for i in range(200)]
+        monkeypatch.setattr(datasource_service, "run_select", lambda dsn, sql: rows)
+        monkeypatch.setattr(datasource_service, "count_rows", lambda dsn, sql: 200)
+
+        body = ask(ready_client, "Show me every customer")
+
+        sent = provider.calls[-1]["user"]
+        assert "Name 0" in sent
+        assert f"Name {agents_settings.RESPONDER_SAMPLE_ROWS}" not in sent, (
+            "the answering agent was handed more than the sample"
+        )
+        # ...yet every row reaches the user, drawn in code.
+        assert "| Name 0 | Tashkent |" in body["answer"]
+        assert "| Name 199 | Tashkent |" in body["answer"]
+
+    def test_the_answering_agent_is_told_not_to_write_the_table(
+        self, ready_client: TestClient, provider: FakeProvider, monkeypatch: pytest.MonkeyPatch
+    ):
+        rows = [{"full_name": f"Name {i}", "town": "Tashkent"} for i in range(50)]
+        monkeypatch.setattr(datasource_service, "run_select", lambda dsn, sql: rows)
+        monkeypatch.setattr(datasource_service, "count_rows", lambda dsn, sql: 50)
+
+        ask(ready_client, "Show me every customer")
+
+        sent = provider.calls[-1]["user"]
+        assert "Do not write the table" in sent
+        assert "all 50 result rows" in sent
+
+    def test_the_data_survives_when_the_answering_agent_fails(
+        self, ready_client: TestClient, provider: FakeProvider, monkeypatch: pytest.MonkeyPatch
+    ):
+        """Losing the rows because the prose failed would throw away the answer."""
+        from src import providers
+
+        rows = [{"full_name": f"Name {i}", "town": "Tashkent"} for i in range(20)]
+        monkeypatch.setattr(datasource_service, "run_select", lambda dsn, sql: rows)
+        monkeypatch.setattr(datasource_service, "count_rows", lambda dsn, sql: 20)
+
+        real_complete = provider.complete
+
+        def fail_on_the_responder(*, system, **kw):
+            if "Data Assistant" in system:
+                raise providers.ProviderError("model fell over")
+            return real_complete(system=system, **kw)
+
+        monkeypatch.setattr(provider, "complete", fail_on_the_responder)
+        body = ask(ready_client, "Show me every customer")
+        assert "| Name 19 | Tashkent |" in body["answer"]
+
     def test_chat_page_loads(self, ready_client: TestClient):
         """No table count or model name in the header — the person asking a
         business question does not need either."""

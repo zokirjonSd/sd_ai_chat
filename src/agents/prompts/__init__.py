@@ -40,7 +40,10 @@ TABLE_ROUTER = load("table_router")
 EXAMPLE_WRITER = load("example_writer")  # setup-time only, not in the chat path
 
 
-def responder_user_turn(user_question: str, raw_data: str, coverage: str = "") -> str:
+def responder_user_turn(
+    user_question: str, raw_data: str, coverage: str = "", table_note: str = ""
+) -> str:
     """The volatile half of the responder request -- kept out of the cached prefix."""
     note = f"\nCoverage: {coverage}" if coverage else ""
-    return f"User's Question: {user_question}\nRaw System Data: {raw_data}{note}"
+    table = f"\nTable: {table_note}" if table_note else ""
+    return f"User's Question: {user_question}\nRaw System Data: {raw_data}{note}{table}"

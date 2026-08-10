@@ -32,5 +32,12 @@ class AgentsConfig(BaseSettings):
     # Each one costs context and widens the space of wrong joins.
     MAX_ROUTED_TABLES: int = 12
 
+    # How many result rows the answering agent is shown when the table is drawn
+    # in code. It only has to write the sentence around the table, and a sample
+    # is enough to do that: sending all 200 rows cost ~5,600 input tokens and
+    # ~4,000 output re-typing them, which was both the largest bill and the
+    # slowest step -- output is generated token by token. See docs/optimization.md.
+    RESPONDER_SAMPLE_ROWS: int = 10
+
 
 agents_settings = AgentsConfig()

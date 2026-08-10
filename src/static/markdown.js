@@ -36,9 +36,13 @@ function inline(target, text) {
 const isTableRow = (line) => line.trim().startsWith("|") && line.includes("|", 1);
 const isDivider = (line) => /^\s*\|?[\s:|-]+\|[\s:|-]*$/.test(line) && line.includes("-");
 
+// `\|` is a pipe inside a value, not a cell boundary. A CRM note reading
+// "paid | pending" would otherwise open an extra column and push every cell
+// after it one place to the right — a quietly wrong table, which is worse than
+// an obviously broken one.
 function splitRow(line) {
   const trimmed = line.trim().replace(/^\|/, "").replace(/\|$/, "");
-  return trimmed.split("|").map((cell) => cell.trim());
+  return trimmed.split(/(?<!\\)\|/).map((cell) => cell.trim().replace(/\\\|/g, "|"));
 }
 
 function buildTable(lines) {
