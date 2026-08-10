@@ -791,3 +791,136 @@ class TestDescribingTheSchemaOnce:
         ask(ready_client, "Show me every customer")
         ask(ready_client, "Show me every customer")
         assert len(calls) == 1
+
+
+class TestAnsweringAQuestionAskedBefore:
+    """An exact repeat skips the router and the SQL agent: 4 model calls to 2.
+
+    98% of a question's time is spent waiting for a model, and those two decided
+    which tables and what SQL -- both of which were decided the first time.
+    """
+
+    def _memory(self, monkeypatch: pytest.MonkeyPatch, tmp_path):
+        from src.datasource import memory
+        from src.datasource.config import datasource_settings
+
+        path = tmp_path / "query_memory.jsonl"
+        monkeypatch.setattr(datasource_settings, "MEMORY_PATH", str(path))
+        memory.invalidate()
+        return path
+
+    def test_the_same_question_twice_costs_two_model_calls_the_second_time(
+        self,
+        ready_client: TestClient,
+        provider: FakeProvider,
+        monkeypatch: pytest.MonkeyPatch,
+        tmp_path,
+    ):
+        self._memory(monkeypatch, tmp_path)
+
+        ask(ready_client, "Show me every customer")
+        provider.calls.clear()
+        body = ask(ready_client, "Show me every customer")
+
+        assert provider.find_call("choose which database tables") is None, "routed again"
+        assert provider.find_call("SQL Developer") is None, "wrote the SQL again"
+        assert len(provider.calls) == 2, "only the guard and the answering agent"
+        assert "Ann" in body["answer"]
+
+    def test_a_question_one_word_apart_is_not_the_same_question(
+        self,
+        ready_client: TestClient,
+        provider: FakeProvider,
+        monkeypatch: pytest.MonkeyPatch,
+        tmp_path,
+    ):
+        """ "Sales last month" and "sales this month" mean different things."""
+        self._memory(monkeypatch, tmp_path)
+
+        ask(ready_client, "customers last month")
+        provider.calls.clear()
+        ask(ready_client, "customers this month")
+
+        assert provider.find_call("SQL Developer") is not None, "reused SQL for another question"
+
+    def test_only_punctuation_and_case_are_ignored(
+        self,
+        ready_client: TestClient,
+        provider: FakeProvider,
+        monkeypatch: pytest.MonkeyPatch,
+        tmp_path,
+    ):
+        self._memory(monkeypatch, tmp_path)
+
+        ask(ready_client, "Show me every customer")
+        provider.calls.clear()
+        ask(ready_client, "show me every customer?")
+
+        assert provider.find_call("SQL Developer") is None
+
+    def test_a_query_that_returned_nothing_is_not_remembered(
+        self,
+        ready_client: TestClient,
+        provider: FakeProvider,
+        monkeypatch: pytest.MonkeyPatch,
+        tmp_path,
+    ):
+        """An empty result is not proof the SQL was right."""
+        path = self._memory(monkeypatch, tmp_path)
+        monkeypatch.setattr(datasource_service, "run_select", lambda dsn, sql: [])
+
+        ask(ready_client, "Show me every customer")
+        assert not path.exists() or path.read_text(encoding="utf-8").strip() == ""
+
+    def test_a_remembered_query_that_stops_running_is_dropped(
+        self,
+        ready_client: TestClient,
+        provider: FakeProvider,
+        monkeypatch: pytest.MonkeyPatch,
+        tmp_path,
+    ):
+        """A migration must not turn a fast answer into a broken one."""
+        from src.datasource.exceptions import QueryFailed
+
+        path = self._memory(monkeypatch, tmp_path)
+        ask(ready_client, "Show me every customer")
+        assert "SELECT" in path.read_text(encoding="utf-8")
+
+        calls = {"n": 0}
+
+        def sometimes_fails(dsn, sql):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                raise QueryFailed("Unknown column 'full_name'")
+            return [{"full_name": "Ann"}]
+
+        monkeypatch.setattr(datasource_service, "run_select", sometimes_fails)
+        provider.calls.clear()
+        body = ask(ready_client, "Show me every customer")
+
+        assert provider.find_call("SQL Developer") is not None, "did not fall back"
+        assert "Ann" in body["answer"]
+
+    def test_the_journal_says_when_an_answer_came_from_memory(
+        self,
+        ready_client: TestClient,
+        provider: FakeProvider,
+        monkeypatch: pytest.MonkeyPatch,
+        tmp_path,
+    ):
+        import json
+
+        from src.chat.config import chat_settings
+
+        self._memory(monkeypatch, tmp_path)
+        journal_path = tmp_path / "questions.jsonl"
+        monkeypatch.setattr(chat_settings, "JOURNAL_PATH", str(journal_path))
+
+        ask(ready_client, "Show me every customer")
+        ask(ready_client, "Show me every customer")
+
+        entries = [
+            json.loads(line) for line in journal_path.read_text(encoding="utf-8").splitlines()
+        ]
+        assert entries[-1].get("from_memory") is True
+        assert entries[-2].get("from_memory") is None

@@ -34,7 +34,7 @@ pip install -e '.[dev,all]'          # 'all' = every AI provider SDK
 
 uvicorn src.main:app --reload        # http://127.0.0.1:8000
 
-pytest                               # 277 tests, all offline
+pytest                               # 283 tests, all offline
 pytest tests/test_chat.py -v         # one module
 pytest -k mask_preserves_length      # one behaviour
 
@@ -161,6 +161,31 @@ the structural knowledge comes with it — the local files start empty.
 
 Cost and accuracy work — measured token budget per stage, how to prepare a
 database for this, and how to evaluate changes — is in [docs/optimization.md](docs/optimization.md).
+
+## Answering a question asked before
+
+`datasource/memory.py` keeps the SQL that answered each question. An exact
+repeat runs it again and skips both the router and the SQL agent -- four model
+calls become two. Measured on this database a data question costs about 5.2
+seconds and **98% of it is waiting for a model**; the database itself answers in
+60ms, which is why this is the largest speed lever there is.
+
+**Exact, not similar.** The match is on the guard's `clean_query`, already
+resolved and standalone, normalised no further than case, whitespace and
+punctuation. "Sales last month" and "sales this month" differ by one word and
+mean different things. Similar questions are served by `examples.py`, which
+*shows* them to the SQL agent rather than trusting them.
+
+Only a query that returned rows is kept -- an empty result is not proof the SQL
+was right. A stored query is validated by `sql_guard` again before it runs, and
+anything that stops it running drops the entry and falls back to the full
+pipeline, so a migration turns a fast answer into a slower one rather than a
+broken one. The journal records `from_memory`. `DB_MEMORY_MAX=0` turns it off.
+
+What this does *not* do is make a wrong answer right. For an identical question
+the model would almost certainly write the same SQL again, so reuse adds no
+error that was not already there -- but it does freeze one, which is why the
+file is plain text a person can edit or delete.
 
 ## Routing without a model
 

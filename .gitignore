@@ -16,3 +16,6 @@ data/questions.jsonl
 # Generated per deployment from the connected schema, and regenerated
 # whenever it changes. One company's vocabulary is not the project's.
 data/table_notes.md
+
+# Questions this deployment has answered, with the SQL that answered them.
+data/query_memory.jsonl

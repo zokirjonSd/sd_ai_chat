@@ -51,6 +51,13 @@ class DatasourceConfig(BaseSettings):
     # regeneration. See src/datasource/descriptions.py.
     DESCRIPTIONS_PATH: str = "data/table_notes.md"
 
+    # SQL that already answered a question, so an exact repeat skips both the
+    # router and the SQL agent -- 4 model calls become 2. Matched on the guard's
+    # cleaned question, exactly, never fuzzily. Set MEMORY_MAX to 0 to switch it
+    # off. See src/datasource/memory.py.
+    MEMORY_PATH: str = "data/query_memory.jsonl"
+    MEMORY_MAX: int = 500
+
     # Before filtering on a name, the SQL agent may ask what that name actually
     # looks like in the column -- "Pryamoy pradaja" against `Прямой прадажа`.
     # The query is built in code from a routed table only; see datasource/lookup.py.

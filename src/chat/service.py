@@ -23,7 +23,7 @@ from src.chat.constants import (
     Stage,
 )
 from src.chat.schemas import TurnResult
-from src.datasource import lookup, schema_cache, sql_guard
+from src.datasource import lookup, memory, schema_cache, sql_guard
 from src.datasource import service as datasource_service
 from src.datasource.config import datasource_settings
 from src.datasource.exceptions import (
@@ -115,6 +115,78 @@ def _run(ctx: ChatContext, user_input: str, record: dict) -> TurnResult:
         schema_cache.invalidate()
         snapshot = schema_cache.current()
 
+    # Asked before? Then which tables and what SQL were both decided already,
+    # and those are the two calls worth skipping -- 98% of a question's time is
+    # spent waiting for a model, and these are half of it.
+    if (hit := _remembered(verdict.clean_query, record)) is not None:
+        safe, table_names, rows = hit
+    else:
+        generated = _generate(ctx, user_input, verdict, snapshot, record)
+        if isinstance(generated, TurnResult):
+            return generated  # a failure already turned into an answer
+        safe, table_names, rows = generated
+
+    total = _total_rows(safe, rows, offset=0)
+    with journal.timed(record, "respond"):
+        answer = responder.respond(ctx, user_input, rows, shown=len(rows), total=total, offset=0)
+
+    # Only a query that ran and returned something is worth repeating.
+    if rows:
+        memory.remember(verdict.clean_query, safe.sql, table_names)
+
+    ctx.record(
+        Turn(
+            question=verdict.clean_query,
+            sql=safe.sql,
+            row_count=len(rows),
+            answer=answer,
+            tables=table_names,
+            display=user_input,
+        )
+    )
+    ctx.last_page = Page(
+        question=verdict.clean_query,
+        sql=safe.sql,
+        offset=0,
+        page_size=len(rows),
+        total=total,
+    )
+    return TurnResult(
+        answer=answer,
+        verdict=verdict,
+        sql=safe.sql,
+        row_count=len(rows),
+        total=total,
+        rows=rows,
+        tables=table_names,
+    )
+
+
+def _remembered(clean_query: str, record: dict):
+    """Run the query this exact question ran before, or None to work it out.
+
+    A stale entry costs nothing but the attempt: the stored SQL is validated
+    again like any other, and anything that stops it running drops it from the
+    file and falls back to the full pipeline.
+    """
+    found = memory.recall(clean_query)
+    if found is None:
+        return None
+    try:
+        safe = sql_guard.validate(found.sql, max_rows=datasource_settings.MAX_ROWS)
+        with journal.timed(record, "execute"):
+            rows = _execute(safe.sql)
+    except (UnsafeSQLError, QueryFailed, SchemaOutOfDate, DatabaseUnavailable) as exc:
+        log.info("a remembered query no longer runs (%s); working it out again", exc)
+        memory.forget(found.question)
+        return None
+    record["from_memory"] = True
+    log.info("answered from memory: %r", clean_query)
+    return safe, found.tables, rows
+
+
+def _generate(ctx: ChatContext, user_input: str, verdict, snapshot, record):
+    """Route, write SQL and run it. Returns a `TurnResult` in `safe` on failure."""
     # 2. Pick the tables this question needs. The SQL agent sees only these --
     #    describing a whole database on every message is neither affordable nor
     #    accurate, and asking the user to choose is asking the wrong person.
@@ -230,37 +302,7 @@ def _run(ctx: ChatContext, user_input: str, record: dict) -> TurnResult:
             setup_error=exc.message,
         )
 
-    total = _total_rows(safe, rows, offset=0)
-    with journal.timed(record, "respond"):
-        answer = responder.respond(ctx, user_input, rows, shown=len(rows), total=total, offset=0)
-
-    ctx.record(
-        Turn(
-            question=verdict.clean_query,
-            sql=safe.sql,
-            row_count=len(rows),
-            answer=answer,
-            tables=route.names,
-            display=user_input,
-        )
-    )
-    ctx.last_page = Page(
-        question=verdict.clean_query,
-        sql=safe.sql,
-        offset=0,
-        page_size=len(rows),
-        total=total,
-    )
-
-    return TurnResult(
-        answer=answer,
-        verdict=verdict,
-        sql=safe.sql,
-        row_count=len(rows),
-        total=total,
-        rows=rows,
-        tables=route.names,
-    )
+    return safe, route.names, rows
 
 
 def _total_rows(safe: SafeQuery, rows: list[dict], offset: int) -> int | None:

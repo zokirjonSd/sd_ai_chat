@@ -115,6 +115,21 @@ class FakeProvider:
 
 
 @pytest.fixture(autouse=True)
+def query_memory_to_nowhere(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
+    """Keep remembered queries out of the repository, and out of each other.
+
+    A memory written by one test is a memory the next one answers from, which
+    silently skips the router and the SQL agent -- so a test asserting on either
+    would fail for a reason that has nothing to do with it.
+    """
+    from src.datasource import memory
+    from src.datasource.config import datasource_settings
+
+    monkeypatch.setattr(datasource_settings, "MEMORY_PATH", str(tmp_path / "query_memory.jsonl"))
+    memory.invalidate()
+
+
+@pytest.fixture(autouse=True)
 def schema_descriptions_to_nowhere(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
     """Keep generated table descriptions out of the repository, and off by default.
 
