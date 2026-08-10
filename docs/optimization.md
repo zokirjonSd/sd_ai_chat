@@ -172,9 +172,31 @@ generation`, `self-consistency sql`, `execution-guided decoding`,
 
 Ranked by (value ÷ effort), highest first:
 
-1. Golden question set + logging — without it the rest cannot be judged.
-2. Table rendered in code, or rows sent as CSV — 45–90% off the largest item.
+1. ~~Logging~~ — **done**: `src/chat/journal.py` writes one JSON line per
+   question with per-stage milliseconds. The golden question *set* is still to
+   build, but the raw material now accumulates on its own.
+2. ~~Table rendered in code~~ — **done**: `agents/responder.py` draws the table
+   from the full result and sends the model a sample. Measured on 200×3 rows:
+   3,272 → 160 input tokens, and the ~3,300 output tokens it spent re-typing
+   them are gone, which is the larger half — output is generated one token at a
+   time.
 3. Column comments and foreign keys on the 20 tables people ask about.
+   **Also unlocks lexical routing**: a question is Uzbek and a table is
+   `d0_order`, so word overlap between them is exactly zero today (measured:
+   4 of 4 real questions matched nothing). Uzbek table and column comments would
+   change that, and are worth more than any prompt edit.
 4. Views for the top questions.
-5. Query memory / retrieved few-shot examples.
+5. ~~Retrieved few-shot examples~~ — **done**: `datasource/examples.py`, ranked
+   by rare shared words, stemmed to five letters so Uzbek endings do not hide a
+   match. **Query memory (exact hit) is the remaining half** — reuse the stored
+   SQL when a `clean_query` repeats verbatim, skipping the router and the SQL
+   agent. Worth building once the journal shows questions actually repeat.
 6. Verify cache hits; then per-agent model selection.
+
+**Also done, and not on the original list:** one corrective retry when the
+database rejects the generated SQL (`<previous_attempt>`). It was found while
+deciding whether to build it — those errors were not being caught at all, so a
+`ONLY_FULL_GROUP_BY` from the SQL agent left the user with a 500 and left the
+journal with nothing. `jq 'select(.retried)' data/questions.jsonl` counts how
+often it fires and whether the second attempt worked; if it fires a lot, the
+fault is upstream in the prompt or the schema, not in the retry.

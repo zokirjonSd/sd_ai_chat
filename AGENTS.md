@@ -34,7 +34,7 @@ pip install -e '.[dev,all]'          # 'all' = every AI provider SDK
 
 uvicorn src.main:app --reload        # http://127.0.0.1:8000
 
-pytest                               # 142 tests, all offline
+pytest                               # 252 tests, all offline
 pytest tests/test_chat.py -v         # one module
 pytest -k mask_preserves_length      # one behaviour
 
@@ -58,13 +58,13 @@ Organised by domain, not by file type. One package per bounded context under `sr
 | `datasource/` | The configured MySQL database: connection, introspection, `sql_guard`, and the app-wide schema snapshot. |
 | `sessions/` | `ChatContext` (the AI choice and the conversation, nothing else), the in-memory store, the cookie middleware. |
 | `setup/` | The AI step. |
-| `chat/` | The pipeline and the chat endpoints. |
+| `chat/` | The pipeline, the chat endpoints, and the question journal. |
 
 Shared at the root: `config.py`, `constants.py`, `exceptions.py`, `error_handlers.py`,
 `models.py`, `templating.py`, `main.py`.
 
 Global settings live in `src/config.py`; everything else is a per-domain `BaseSettings`
-with an env prefix (`AGENTS_`, `DB_`, `SESSION_`). Import the **module**, not the leaf:
+with an env prefix (`AGENTS_`, `DB_`, `SESSION_`, `CHAT_`). Import the **module**, not the leaf:
 `from src.datasource import service as datasource_service`.
 
 ## One schema, shared
@@ -85,8 +85,13 @@ Each stage sees the minimum it needs, and stages do not trust each other:
 | Stage | Sees | Never sees |
 |---|---|---|
 | guard | raw user text + prior **cleaned** questions | schema, SQL, rows |
-| sql_writer | cleaned question + schema + prior SQL | raw user text |
+| sql_writer | cleaned question + schema + prior SQL + distinct values of **one routed column**, on request | raw user text |
 | responder | current rows + current question | SQL, schema, history |
+
+The one thing `sql_writer` may see of the data is a short list of distinct
+values from a single column it names — see *Checking a name before filtering on
+it* below. The boundary that matters here is unchanged: it still never sees raw
+user text, which is what stops an injection reaching the agent holding the schema.
 
 ## What the agents know about a database
 
@@ -115,13 +120,117 @@ notes.py` reads it live — an edit applies to the next question — and pastes 
 into the **user turn** of the router and the SQL agent, never the system prompt,
 so editing a note does not re-bill the cached prefix.
 
+`data/examples.md` (`DB_EXAMPLES_PATH`) is the same idea one step further: a note
+*states* a join, an example *shows* it, as the query someone would have to write.
+Wrong join paths are the largest single source of wrong SQL, and a join is taught
+better by a worked query than by a sentence. `src/datasource/examples.py` sends
+only the pairs whose words resemble the question, ranked so a word appearing in
+every example counts for almost nothing and a rare one counts for all of it —
+retrieval with no embeddings, no model call and no vector store. Words are
+matched on their **first five letters**: Uzbek and Russian are agglutinative, and
+matching whole words scored `agent` and `agentlarning` as unrelated, so a
+question about agent packages retrieved nothing while its example sat in the
+file. Every pair is run through `sql_guard.validate()` before it is kept — an
+example lives in a prompt, so a bad one teaches the wrong thing on every later
+request.
+
 Nothing here is learned automatically. A model is never fine-tuned and no fact is
-inferred from a failure; the file is the mechanism by which a fact discovered
+inferred from a failure; these files are the mechanism by which a fact discovered
 once does not have to be discovered twice. Point a new database at the app and
-the structural knowledge comes with it — the local file starts empty.
+the structural knowledge comes with it — the local files start empty.
 
 Cost and accuracy work — measured token budget per stage, how to prepare a
 database for this, and how to evaluate changes — is in [docs/optimization.md](docs/optimization.md).
+
+## Checking a name before filtering on it
+
+Someone asks about "Pryamoy pradaja"; the column holds `Прямой прадажа`; the SQL
+agent writes `WHERE NAME = 'Pryamoy pradaja'` and gets nothing. "There are none"
+is then reported confidently, and it is wrong. `data/notes.md` has a section
+written by hand to patch exactly this, one name at a time.
+
+The agent can now ask instead of guessing, with a single line:
+
+```
+LOOKUP: d0_client.NAME ~ pradaja
+```
+
+**It asks; it does not write the query.** Vanna lets the model write and run an
+intermediate `SELECT`; `datasource/lookup.py` builds the statement in code from
+what the model *named*, and three things bound it:
+
+1. **The table must be one the router already chose** — the lookup can only see
+   what this question was already going to see, so it cannot explore the schema.
+   Asserted on the *database call*, not on an empty result: an unreachable
+   database also returns nothing.
+2. **The column must exist on that table**, checked against the snapshot.
+3. **The search text is filtered to a whitelist, not escaped.** A quote or a
+   backslash is *removed*, so there is no escaping left to get wrong, and the
+   built query still goes through `sql_guard.validate()` like every other.
+
+One lookup per question (`allow_lookup=False` on the follow-up call), so a
+lookup can never answer itself with another. `DB_LOOKUP_MAX_VALUES=0` disables
+the mechanism.
+
+## One corrective attempt
+
+A query the database rejects on its own terms — `ONLY_FULL_GROUP_BY`, an
+ambiguous column after a join, a function this server does not have — is handed
+back to `sql_writer` **once**, with the error, inside `<previous_attempt>`. These
+are the ordinary mistakes a model makes writing SQL and the ones it can nearly
+always fix when told which.
+
+Three rules hold it in place:
+
+- **Exactly once.** A model that cannot fix it on the second look does not fix it
+  on the fifth, and every attempt is a call the user waits for.
+- **The corrected query is validated like any other.** It goes through
+  `sql_guard.validate()` again — the retry buys another chance at being *right*,
+  never at being allowed.
+- **The error reaches the model, never the user.** It names tables and columns,
+  the same reason validator rejections are logged and not returned.
+
+`datasource/service.run_select` is what makes this reachable: a driver error that
+is not in `STALE_SCHEMA_ERRNOS` now becomes `QueryFailed` instead of a raw
+`pymysql.Error`. It used to travel straight past `ask()` — whose docstring
+promises it never raises for an ordinary failure — and out through FastAPI's
+catch-all as a **500 with no journal entry**. Paging catches `QueryFailed` too,
+but does not retry: nothing was regenerated there, so there is nothing to correct.
+
+## The question journal
+
+`src/chat/journal.py` appends one JSON line per answered question
+(`CHAT_JOURNAL_PATH`, `""` to disable): the raw question, the cleaned one, the
+routed tables, the SQL, the row count, and **milliseconds per stage**. It exists
+because without it every prompt change is a guess and the ones that make things
+worse are invisible — every failure fixed here so far was found by a person
+noticing a bad answer.
+
+**The result rows are never written, and neither is the table.** Since the table
+is now drawn in code it is part of the answer text, so `_sentence()` splits the
+answer at the blank line and keeps only the prose. Truncating alone was not
+enough: 200 characters of a 200-row answer was 190 characters of somebody's
+customer list. Counts are kept; data is not.
+
+Writing is wrapped so a failure can never break a turn, and `tests/conftest.py`
+points the path at a temporary directory — otherwise a test run would seed the
+operator's own file with fixtures.
+
+## The answer's table is drawn in code
+
+`agents/responder.py` builds the Markdown table from the **full** result set;
+the model is sent a sample (`AGENTS_RESPONDER_SAMPLE_ROWS`) and writes only the
+sentence above it. It used to re-type all 200 rows: ~3,300 tokens in and ~3,300
+out on the reference dump, the largest item on the bill and the slowest step in
+the app, because output is generated one token at a time. Figures no longer pass
+through a model on their way to the screen, so transcription and rounding errors
+cannot happen at all.
+
+Two rules the renderer must keep: a `|` in a value is escaped (`static/
+markdown.js` splits on unescaped pipes only — an unescaped one opens a column
+and silently shifts every cell after it), and a result of three cells or fewer
+gets no table, because the model already has it and a border around one number
+is noise.
 
 ## Paging
 
