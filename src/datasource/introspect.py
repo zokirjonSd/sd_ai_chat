@@ -37,7 +37,8 @@ _PROBE_CHUNK = 200
 _COLUMNS_SQL = """
     SELECT c.TABLE_SCHEMA, c.TABLE_NAME, c.COLUMN_NAME, c.ORDINAL_POSITION,
            c.DATA_TYPE, c.COLUMN_TYPE, c.IS_NULLABLE,
-           c.CHARACTER_MAXIMUM_LENGTH, c.NUMERIC_PRECISION, c.NUMERIC_SCALE
+           c.CHARACTER_MAXIMUM_LENGTH, c.NUMERIC_PRECISION, c.NUMERIC_SCALE,
+           c.COLUMN_COMMENT, t.TABLE_COMMENT
     FROM information_schema.COLUMNS c
     JOIN information_schema.TABLES t
       ON t.TABLE_SCHEMA = c.TABLE_SCHEMA AND t.TABLE_NAME = c.TABLE_NAME
@@ -45,6 +46,10 @@ _COLUMNS_SQL = """
       AND t.TABLE_TYPE IN ('BASE TABLE', 'VIEW')
     ORDER BY c.TABLE_NAME, c.ORDINAL_POSITION
 """
+
+# InnoDB writes its own housekeeping into TABLE_COMMENT when there is no real
+# one. It says nothing about the data and would be repeated on every line.
+_NOISE_COMMENTS = frozenset({"VIEW", "InnoDB free"})
 
 _KEYS_SQL = """
     SELECT TABLE_NAME, COLUMN_NAME, CONSTRAINT_NAME, ORDINAL_POSITION,
@@ -136,6 +141,16 @@ def _type_of(row: dict) -> str:
     return re.sub(r"\(\d+(,\d+)?\)", "", column_type).strip()
 
 
+def _comment(value: object) -> str:
+    """A comment worth showing a model, or "".
+
+    Whitespace-collapsed because a comment written across lines would otherwise
+    break the one-line-per-table shape of the catalog.
+    """
+    text = " ".join(str(value or "").split())
+    return "" if text in _NOISE_COMMENTS or text.startswith("InnoDB free") else text
+
+
 def build_tables(column_rows, key_rows) -> list[Table]:
     """Pure assembly step -- separated from I/O so it can be tested offline."""
     tables: dict[str, Table] = {}
@@ -146,7 +161,12 @@ def build_tables(column_rows, key_rows) -> list[Table]:
             # MySQL's schema *is* the database, so every table shares one and a
             # `dbt_ambqarshi.` prefix on all 319 catalog lines is pure noise --
             # and, worse, a name the router echoes back that then fails to match.
-            Table(row["TABLE_SCHEMA"], row["TABLE_NAME"], qualify=False),
+            Table(
+                row["TABLE_SCHEMA"],
+                row["TABLE_NAME"],
+                qualify=False,
+                comment=_comment(row.get("TABLE_COMMENT")),
+            ),
         )
         table.columns.append(
             Column(
@@ -154,6 +174,7 @@ def build_tables(column_rows, key_rows) -> list[Table]:
                 type_name=_type_of(row),
                 nullable=row["IS_NULLABLE"] == "YES",
                 enum_values=enum_members(row["COLUMN_TYPE"]),
+                comment=_comment(row.get("COLUMN_COMMENT")),
             )
         )
 
@@ -208,7 +229,12 @@ def render_catalog(tables: list[Table], max_columns: int = 0) -> str:
             shown = [*names[:max_columns], f"+{len(names) - max_columns} more"]
         else:
             shown = names
-        lines.append(f"{table.display}({', '.join(shown)})")
+        # The table comment goes first, before the column names. It is the only
+        # part of the catalog that can carry the words the question is actually
+        # asked in -- `d0_order` shares nothing with "savdo", and a comment
+        # saying so is what makes the line findable at all.
+        note = f" -- {table.comment}" if table.comment else ""
+        lines.append(f"{table.display}({', '.join(shown)}){note}")
     return "\n".join(lines)
 
 
@@ -261,13 +287,20 @@ def render(tables: list[Table], examples: str = "") -> str:
     out: list[str] = ["### Tables", ""]
     for table in tables:
         width = max((len(c.name) for c in table.columns), default=0) + 2
+        if table.comment:
+            out.append(f"-- {table.comment}")
         out.append(f"{table.display}(")
         for column in table.columns:
             line = f"  {column.name.ljust(width)}{column.type_name}"
             if not column.nullable:
                 line += " not null"
+            # A comment says what a name cannot: that `balans` is a debt and a
+            # negative one means they owe us. Enum members and the comment both
+            # fit on the line, comment last because it is the longer of the two.
             if column.enum_values:
                 line += f"   -- one of: {', '.join(column.enum_values)}"
+            if column.comment:
+                line += f"{'' if column.enum_values else '   --'} {column.comment}"
             out.append(line)
         if table.primary_key:
             out.append(f"  PRIMARY KEY ({', '.join(table.primary_key)})")

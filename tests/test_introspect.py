@@ -18,6 +18,8 @@ def col(
     prec=None,
     scale=None,
     schema="shop",
+    comment="",
+    table_comment="",
 ):
     return {
         "TABLE_SCHEMA": schema,
@@ -27,6 +29,8 @@ def col(
         "DATA_TYPE": data_type,
         "COLUMN_TYPE": column_type or data_type,
         "IS_NULLABLE": nullable,
+        "COLUMN_COMMENT": comment,
+        "TABLE_COMMENT": table_comment,
         "CHARACTER_MAXIMUM_LENGTH": maxlen,
         "NUMERIC_PRECISION": prec,
         "NUMERIC_SCALE": scale,
@@ -105,3 +109,66 @@ class TestAssembly:
         assert "### Tables" in text
         assert "-- one of: pending, paid" in text
         assert "PRIMARY KEY (id)" in text
+
+
+class TestComments:
+    """`COMMENT` is the only place the schema can carry the words the question
+    is asked in.
+
+    `d0_order` shares nothing with "savdo", so a question in Uzbek matches
+    nothing in an English schema -- measured at 0 of 6 real questions. A comment
+    saying what the table holds is what makes the line findable, and it helps
+    every layer at once: the router reads the catalog, the SQL agent reads the
+    DDL.
+    """
+
+    def test_a_table_comment_reaches_the_catalog(self):
+        from src.datasource.introspect import render_catalog
+
+        tables = build_tables(
+            [col("d0_order", "SUMMA", 1, "int", table_comment="buyurtmalar, savdo, sotuv")], []
+        )
+        assert render_catalog(tables) == "d0_order(SUMMA) -- buyurtmalar, savdo, sotuv"
+
+    def test_a_column_comment_reaches_the_ddl(self):
+        tables = build_tables(
+            [col("d0_client", "BALANS", 1, "int", comment="qarz; manfiy = bizga qarzdor")], []
+        )
+        assert "qarz; manfiy = bizga qarzdor" in render(tables)
+
+    def test_a_comment_and_an_enum_both_survive(self):
+        tables = build_tables(
+            [col("t", "STATUS", 1, "enum", "enum('P','N')", comment="to'lov holati")], []
+        )
+        rendered = render(tables)
+        assert "one of: P, N" in rendered
+        assert "to'lov holati" in rendered
+
+    def test_innodb_housekeeping_is_not_a_comment(self):
+        """MySQL writes its own bookkeeping there when nobody wrote a comment."""
+        from src.datasource.introspect import render_catalog
+
+        tables = build_tables([col("t", "ID", 1, "int", table_comment="InnoDB free: 4096 kB")], [])
+        assert render_catalog(tables) == "t(ID)"
+
+    def test_a_view_is_not_described_as_VIEW(self):
+        from src.datasource.introspect import render_catalog
+
+        tables = build_tables([col("v", "ID", 1, "int", table_comment="VIEW")], [])
+        assert render_catalog(tables) == "v(ID)"
+
+    def test_a_comment_written_across_lines_cannot_break_the_catalog(self):
+        """One line per table is what makes the catalog affordable to send."""
+        from src.datasource.introspect import render_catalog
+
+        tables = build_tables(
+            [col("t", "ID", 1, "int", table_comment="mijozlar\n  va firmalar")], []
+        )
+        assert render_catalog(tables) == "t(ID) -- mijozlar va firmalar"
+
+    def test_a_schema_with_no_comments_renders_as_before(self):
+        from src.datasource.introspect import render_catalog
+
+        tables = build_tables([col("t", "ID", 1, "int")], [])
+        assert render_catalog(tables) == "t(ID)"
+        assert "--" not in render(tables)

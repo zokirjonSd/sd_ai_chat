@@ -34,7 +34,7 @@ pip install -e '.[dev,all]'          # 'all' = every AI provider SDK
 
 uvicorn src.main:app --reload        # http://127.0.0.1:8000
 
-pytest                               # 252 tests, all offline
+pytest                               # 259 tests, all offline
 pytest tests/test_chat.py -v         # one module
 pytest -k mask_preserves_length      # one behaviour
 
@@ -96,6 +96,17 @@ user text, which is what stops an injection reaching the agent holding the schem
 ## What the agents know about a database
 
 Two kinds of knowledge, kept apart on purpose:
+
+**Written into the schema itself** — `TABLE_COMMENT` and `COLUMN_COMMENT`, read
+by `introspect.py`: the table comment goes on the catalog line the router reads,
+the column comment into the DDL the SQL agent reads. Write them in the language
+questions are asked in. Measured on nine real tables and six real Uzbek
+questions, picking the right table went from **0 of 6 to 6 of 6** on plain word
+overlap once the comments were there — `d0_order` and "savdo" share nothing, and
+a comment is the only place the schema can carry the words the question uses. A
+local embedding model scored 4 of 6 without them and 6 of 6 with them, which is
+why there is no ML dependency here: the comment is the variable that matters,
+not the retriever. See [docs/optimization.md](docs/optimization.md).
 
 **Structural** — in code and prompts, true of every database. `ORDER BY ... DESC`
 is a sort direction and not an attack; an empty table cannot answer anything, so

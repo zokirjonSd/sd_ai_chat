@@ -94,15 +94,38 @@ it guessed `ID` and got zero rows. Real `FOREIGN KEY` constraints let
 `expand_with_foreign_keys()` do this automatically. Where constraints are not
 possible, `data/notes.md` is the manual substitute.
 
-**2. Comment the columns.** MySQL stores them and introspection can read them:
+**2. Comment the tables and columns — now the highest-value thing on this list.**
+Introspection reads `TABLE_COMMENT` and `COLUMN_COMMENT`, the table comment goes
+on the catalog line and the column comment into the DDL:
 
 ```sql
-ALTER TABLE d0_client MODIFY balans DECIMAL(12,2) COMMENT 'current debt; negative = owes us';
+ALTER TABLE d0_order COMMENT 'buyurtmalar, savdo, sotuv, zakaz';
+ALTER TABLE d0_client MODIFY balans DECIMAL(12,2) COMMENT 'joriy qarz; manfiy = bizga qarzdor';
 ```
 
 A dozen words on an ambiguous column is the cheapest accuracy there is — a few
 tokens each, and it removes exactly the guesses that produce confident wrong
 answers.
+
+**Write them in the language people ask questions in.** This is the measured
+part. On nine real tables and six real Uzbek questions, asking which table each
+question needs:
+
+| Retrieval | Schema as it is | With Uzbek comments |
+|---|---|---|
+| Word overlap (no dependency) | **0 of 6** | **6 of 6** |
+| Local embedding model (~500 MB) | 4 of 6, scores at noise level | 6 of 6 |
+
+The schema is English and the questions are Uzbek, so `d0_order` and "savdo"
+share nothing — not one word, and not enough meaning for a small multilingual
+model either. A comment is the only place the schema can carry the words the
+question is asked in.
+
+Two things follow. The embedding model buys nothing a comment does not: once the
+words are there, free word overlap matches it, which is why there is no ML
+dependency in this repo. And comments help the layer that exists *today* — the
+LLM router reads the catalog, so a commented table is easier for it to pick too,
+with no code change at all.
 
 **3. Create views for the questions people actually ask.** `v_sales_by_month`,
 `v_client_balance`, `v_agent_performance`. A view is one name in the catalog and

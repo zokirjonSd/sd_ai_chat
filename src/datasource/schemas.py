@@ -19,6 +19,11 @@ class Column:
     type_name: str
     nullable: bool
     enum_values: tuple[str, ...] = ()
+    # `COMMENT 'current debt; negative = owes us'`, as MySQL stores it. The
+    # cheapest accuracy there is: a dozen words on an ambiguous column removes
+    # exactly the guesses that produce confident wrong answers -- and it is the
+    # only place the schema can carry the words the question is asked in.
+    comment: str = ""
 
 
 @dataclass
@@ -44,6 +49,7 @@ class Table:
     columns: list[Column] = field(default_factory=list)
     primary_key: list[str] = field(default_factory=list)
     foreign_keys: list[ForeignKey] = field(default_factory=list)
+    comment: str = ""  # `ALTER TABLE ... COMMENT 'mijozlar, xaridorlar'`
     # Whether the schema is worth showing the model. PostgreSQL has many schemas
     # in one database, so anything outside `public` needs qualifying. MySQL's
     # schema *is* the database, so every table shares one and qualifying every
