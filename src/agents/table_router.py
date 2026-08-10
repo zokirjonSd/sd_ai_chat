@@ -122,16 +122,21 @@ def by_words(snapshot, clean_query: str, previous: list[str] | None = None) -> T
     )
 
 
-def choose(ctx: ChatContext, snapshot, clean_query: str) -> TableRoute:
+def choose(
+    ctx: ChatContext, snapshot, clean_query: str, allow_words: bool = True
+) -> TableRoute:
     """Return the tables to describe to the SQL agent.
 
     Never raises for a routing failure: an unparseable answer yields an empty
     route, which the caller reports as "I don't have that information" -- the
     same outcome as the model saying so itself.
+
+    `allow_words=False` forces the model. The caller sets it after a word route
+    produced tables the SQL agent could not answer from -- see `chat/service.py`.
     """
     # A question whose words already name their tables does not need a model to
     # be told so. This is the one call the pipeline can skip outright.
-    if (fast := by_words(snapshot, clean_query, ctx.last_tables())) is not None:
+    if allow_words and (fast := by_words(snapshot, clean_query, ctx.last_tables())) is not None:
         log.info("routed by words to %s", fast.names)
         return fast
 

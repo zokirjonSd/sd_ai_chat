@@ -17,9 +17,17 @@ RULES:
    words the question uses, so a line written in the language of the *schema*
    is worth nothing.
 
-2. **Three to six words, comma separated.** Nouns and synonyms, the way people
-   actually say them, including the common borrowed forms. For an orders table:
-   `buyurtmalar, savdo, sotuv, zakaz`. Not a sentence, not an explanation.
+2. **Four to eight words, comma separated.** Nouns and synonyms, the way people
+   actually say them. Not a sentence, not an explanation.
+
+   **Include the Russian and transliterated forms people mix in**, because they
+   do: a clients table is asked about as `mijoz` *and* as `klient`, orders as
+   `buyurtma` *and* `zakaz`, products as `mahsulot` *and* `tovar`. A line that
+   carries only the pure %%LANGUAGE%% word misses half the questions asked about
+   it — `mijoz, xaridor, do'kon` does not match "nechta klient bor?", and that
+   was a real failure, not a hypothetical one.
+
+   For an orders table: `buyurtmalar, savdo, sotuv, zakaz, zakazlar`.
 
 3. **Say what the rows are, not what the columns are.** `mijozlar, xaridorlar`
    — not "contains CLIENT_ID and NAME".

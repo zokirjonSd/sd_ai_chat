@@ -34,7 +34,7 @@ pip install -e '.[dev,all]'          # 'all' = every AI provider SDK
 
 uvicorn src.main:app --reload        # http://127.0.0.1:8000
 
-pytest                               # 289 tests, all offline
+pytest                               # 291 tests, all offline
 pytest tests/test_chat.py -v         # one module
 pytest -k mask_preserves_length      # one behaviour
 
@@ -221,7 +221,14 @@ model call, which is the right price for the one case that can contradict
 itself.
 
 Anything short of that falls through to the model, which is what ran before and
-still reads the notes. The journal records `routed_by` as `words` or `model`: a
+still reads the notes. **And when it does answer but the SQL agent then says the
+question cannot be answered from those tables, the model is asked anyway.** That
+is not a fourth threshold; it is the admission that no threshold works. "Qarshi
+shahar nechta klient bor?" matched `shahar`, reached the city tables without
+`d0_client`, and read as 100% covered -- because `klient` is not one of the
+words that table is described by, and a content word the schema does not know
+looks exactly like a filler word it never will. The shortcut is checked by its
+result instead, and a wrong one costs the call it tried to save. The journal records `routed_by` as `words` or `model`: a
 shortcut nobody can measure is a shortcut nobody should trust.
 `AGENTS_ROUTE_BY_WORDS=false` turns it off.
 

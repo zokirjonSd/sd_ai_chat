@@ -924,3 +924,75 @@ class TestAnsweringAQuestionAskedBefore:
         ]
         assert entries[-1].get("from_memory") is True
         assert entries[-2].get("from_memory") is None
+
+
+class TestWhenWordRoutingIsWrong:
+    """The shortcut is checked by its result, not by its confidence.
+
+    "Qarshi shahar nechta klient bor?" matched `shahar` and reached the city
+    tables without `d0_client`, because the word the user typed -- `klient` --
+    is not one the clients table is described by. Coverage read 100%: a content
+    word the schema does not know looks exactly like a filler word it never
+    will, so no threshold can tell them apart.
+    """
+
+    def test_an_unanswerable_word_route_falls_back_to_the_model(
+        self, ready_client: TestClient, provider: FakeProvider, monkeypatch: pytest.MonkeyPatch
+    ):
+        from src.agents import table_router
+        from src.agents.schemas import TableRoute
+
+        # Route by words to a table that cannot answer, exactly as the real
+        # matcher did on the real schema. Built from the snapshot it is handed,
+        # so the route is never accidentally empty.
+        monkeypatch.setattr(
+            table_router,
+            "by_words",
+            lambda snapshot, query, previous=None: TableRoute(
+                tables=[t for t in snapshot.tables if t.name == "orders"],
+                reason="words",
+                by_words=True,
+            ),
+        )
+
+        real = provider.complete
+        seen: list[str] = []
+
+        def complete(*, system, user, **kw):
+            if "SQL Developer" in system:
+                seen.append(user)
+                if len(seen) == 1:
+                    return "ERROR: Data not available in schema."
+                return "SELECT full_name FROM customers LIMIT 10"
+            return real(system=system, user=user, **kw)
+
+        monkeypatch.setattr(provider, "complete", complete)
+        # NB: not "Qarshi ..." -- the fake guard looks for "hi ", which hides inside it.
+        body = ask(ready_client, "nechta customer bor shaharda?")
+
+        assert provider.find_call("choose which database tables") is not None, (
+            "gave up instead of asking the model"
+        )
+        assert "Ann" in body["answer"]
+
+    def test_the_model_route_is_not_retried_a_second_time(
+        self, ready_client: TestClient, provider: FakeProvider, monkeypatch: pytest.MonkeyPatch
+    ):
+        """A model that cannot answer from its own route will not on a repeat."""
+        from src.agents.config import agents_settings
+
+        monkeypatch.setattr(agents_settings, "ROUTE_BY_WORDS", False)
+        real = provider.complete
+        seen: list[str] = []
+
+        def complete(*, system, user, **kw):
+            if "SQL Developer" in system:
+                seen.append(user)
+                return "ERROR: Data not available in schema."
+            return real(system=system, user=user, **kw)
+
+        monkeypatch.setattr(provider, "complete", complete)
+        body = ask(ready_client, "Show me every customer")
+
+        assert len(seen) == 1
+        assert body["blocked"] is False

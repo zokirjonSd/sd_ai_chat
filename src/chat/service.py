@@ -185,14 +185,19 @@ def _remembered(clean_query: str, record: dict):
     return safe, found.tables, rows
 
 
-def _generate(ctx: ChatContext, user_input: str, verdict, snapshot, record):
-    """Route, write SQL and run it. Returns a `TurnResult` in `safe` on failure."""
+def _generate(ctx: ChatContext, user_input: str, verdict, snapshot, record, allow_words=True):
+    """Route, write SQL and run it. Returns a `TurnResult` on failure.
+
+    Calls itself once with `allow_words=False` when a word route turns out to be
+    unanswerable -- see the `SchemaCannotAnswer` branch. Once only: the second
+    pass has no word route to fall back from.
+    """
     # 2. Pick the tables this question needs. The SQL agent sees only these --
     #    describing a whole database on every message is neither affordable nor
     #    accurate, and asking the user to choose is asking the wrong person.
     try:
         with journal.timed(record, "route"):
-            route = table_router.choose(ctx, snapshot, verdict.clean_query)
+            route = table_router.choose(ctx, snapshot, verdict.clean_query, allow_words)
     except providers.ProviderRateLimited as exc:
         return TurnResult(answer=exc.message, stage=Stage.ROUTE, verdict=verdict)
     except providers.ProviderError as exc:
@@ -242,6 +247,20 @@ def _generate(ctx: ChatContext, user_input: str, verdict, snapshot, record):
                     allow_lookup=False,
                 )
     except SchemaCannotAnswer:
+        # The words routed somewhere the question cannot be answered from, and
+        # the SQL agent is the only thing that can tell. "Qarshi shahar nechta
+        # klient bor?" matched `shahar` and reached the city tables without
+        # `d0_client`, because the word for client the user typed -- `klient` --
+        # is not one of the words that table is described by.
+        #
+        # No threshold can catch that: a content word the schema does not know
+        # looks exactly like a filler word it will never know. So the shortcut
+        # is checked by its result rather than by its confidence, and a failure
+        # buys the model call it tried to save.
+        if route.by_words:
+            log.info("word routing could not answer %r; asking the model", verdict.clean_query)
+            record["words_missed"] = route.names
+            return _generate(ctx, user_input, verdict, snapshot, record, allow_words=False)
         return TurnResult(answer=NO_SCHEMA_MATCH, stage=Stage.SQL, verdict=verdict)
     except UnsafeSQLError as exc:
         # Never surface the reason -- it describes the schema and the filter.
