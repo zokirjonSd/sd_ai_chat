@@ -46,6 +46,11 @@ class DatasourceConfig(BaseSettings):
     # date filter; small enough that the prompt stays about the question.
     EXAMPLES_TOP_K: int = 3
 
+    # Where the generated table descriptions live. Plain text, editable: a
+    # wrong line is corrected by editing it, and corrections survive a
+    # regeneration. See src/datasource/descriptions.py.
+    DESCRIPTIONS_PATH: str = "data/table_notes.md"
+
     # Before filtering on a name, the SQL agent may ask what that name actually
     # looks like in the column -- "Pryamoy pradaja" against `Прямой прадажа`.
     # The query is built in code from a routed table only; see datasource/lookup.py.

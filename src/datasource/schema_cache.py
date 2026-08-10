@@ -24,7 +24,7 @@ import threading
 import time
 from dataclasses import dataclass, field
 
-from src.datasource import introspect, service
+from src.datasource import descriptions, introspect, service
 from src.datasource.config import datasource_settings
 from src.datasource.exceptions import DatabaseUnavailable
 from src.datasource.schemas import Table
@@ -92,6 +92,10 @@ def _build() -> Snapshot:
             "Connected, but there are no readable tables. Check DB_NAME, the "
             "account's SELECT grants, and DB_EXCLUDE_TABLES."
         )
+    # Fills in the comment of any table the database did not comment itself, so
+    # the catalog carries words the question can actually match. A real
+    # TABLE_COMMENT always wins.
+    descriptions.apply(tables)
     return Snapshot(
         tables=tables,
         catalog_text=introspect.render_catalog(

@@ -115,6 +115,27 @@ class FakeProvider:
 
 
 @pytest.fixture(autouse=True)
+def schema_descriptions_to_nowhere(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
+    """Keep generated table descriptions out of the repository, and off by default.
+
+    Describing the schema is one model call per *schema*, not per question, but
+    in a suite every test is a fresh schema -- so left on it would add a call to
+    every pipeline test and write a file into `data/`. The describer's own tests
+    turn it back on.
+    """
+    from src.agents import schema_describer
+    from src.agents.config import agents_settings
+    from src.datasource import descriptions
+
+    monkeypatch.setattr(agents_settings, "DESCRIBE_SCHEMA", False)
+    monkeypatch.setattr(
+        datasource_settings, "DESCRIPTIONS_PATH", str(tmp_path / "table_notes.md")
+    )
+    descriptions.invalidate()
+    schema_describer.forget()
+
+
+@pytest.fixture(autouse=True)
 def journal_to_nowhere(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
     """Keep the question journal out of the repository.
 

@@ -284,3 +284,88 @@ class TestLookingUpWhatAValueReallyIs:
 
         request = lookup.parse("LOOKUP: d0_client.NAME ~ " + "a" * 500)
         assert len(request.text) == datasource_settings.LOOKUP_MAX_CHARS
+
+
+class TestGeneratedTableDescriptions:
+    """Words in the language questions are asked in, kept beside the database.
+
+    The schema is English and the questions are Uzbek, so `d0_order` and "savdo"
+    share nothing a retriever can use -- 0 of 6 real questions matched, and 6 of
+    6 once each table carried a line. `TABLE_COMMENT` is the proper home for
+    that line; this is the same information for a database nobody wants to alter.
+    """
+
+    def _tables(self):
+        from src.datasource.schemas import Column, Table
+
+        return [
+            Table("db", "d0_order", columns=[Column("SUMMA", "int", False)]),
+            Table("db", "d0_client", columns=[Column("NAME", "text", False)]),
+        ]
+
+    def _file(self, monkeypatch, tmp_path, body: str = ""):
+        from src.datasource import descriptions
+        from src.datasource.config import datasource_settings
+
+        path = tmp_path / "table_notes.md"
+        if body:
+            path.write_text(body, encoding="utf-8")
+        monkeypatch.setattr(datasource_settings, "DESCRIPTIONS_PATH", str(path))
+        descriptions.invalidate()
+        return path
+
+    def test_a_description_fills_a_table_that_has_no_comment(self, monkeypatch, tmp_path):
+        from src.datasource import descriptions
+
+        self._file(monkeypatch, tmp_path, "d0_order: buyurtmalar, savdo, sotuv\n")
+        tables = self._tables()
+        descriptions.apply(tables)
+        assert tables[0].comment == "buyurtmalar, savdo, sotuv"
+        assert tables[1].comment == "", "a table with no description is left alone"
+
+    def test_a_real_database_comment_is_never_overwritten(self, monkeypatch, tmp_path):
+        """Someone wrote it against the data; a guess from a name is weaker."""
+        from src.datasource import descriptions
+
+        self._file(monkeypatch, tmp_path, "d0_order: guessed words\n")
+        tables = self._tables()
+        tables[0].comment = "written by a human"
+        descriptions.apply(tables)
+        assert tables[0].comment == "written by a human"
+
+    def test_the_file_is_stamped_with_the_schema_it_was_written_for(self, monkeypatch, tmp_path):
+        from src.datasource import descriptions
+
+        path = self._file(monkeypatch, tmp_path)
+        tables = self._tables()
+        assert descriptions.is_current(tables) is False
+        descriptions.save({"d0_order": "savdo"}, tables)
+        assert descriptions.is_current(tables) is True
+        assert descriptions.schema_hash(tables) in path.read_text(encoding="utf-8")
+
+    def test_a_new_table_makes_the_file_stale(self, monkeypatch, tmp_path):
+        from src.datasource import descriptions
+        from src.datasource.schemas import Table
+
+        self._file(monkeypatch, tmp_path)
+        tables = self._tables()
+        descriptions.save({"d0_order": "savdo"}, tables)
+        assert descriptions.is_current([*tables, Table("db", "d0_new")]) is False
+
+    def test_a_hand_written_line_survives_regeneration(self, monkeypatch, tmp_path):
+        """A correction made once must not be silently thrown away."""
+        from src.datasource import descriptions
+
+        self._file(monkeypatch, tmp_path)
+        tables = self._tables()
+        descriptions.save({"d0_order": "corrected by hand"}, tables)
+        descriptions.save({"d0_order": "guessed again", "d0_client": "mijozlar"}, tables)
+        assert descriptions.load()["d0_order"] == "corrected by hand"
+        assert descriptions.load()["d0_client"] == "mijozlar"
+
+    def test_an_invented_table_is_not_stored(self):
+        """It would sit in the file forever, matching questions and describing nothing."""
+        from src.agents.schema_describer import parse
+
+        got = parse("d0_order: savdo\nd0_invented: nimadir\n", {"d0_order"})
+        assert got == {"d0_order": "savdo"}

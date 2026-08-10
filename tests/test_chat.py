@@ -696,3 +696,95 @@ class TestAskingWhatAValueLooksLike:
 
         entry = json.loads(path.read_text(encoding="utf-8").splitlines()[-1])
         assert entry["lookup"] == "customers.full_name"
+
+
+class TestDescribingTheSchemaOnce:
+    """One model call per schema, not per question."""
+
+    def _describing(self, monkeypatch: pytest.MonkeyPatch, tmp_path, provider: FakeProvider):
+        from src.agents import schema_describer
+        from src.agents.config import agents_settings
+        from src.datasource import descriptions, schema_cache
+
+        monkeypatch.setattr(agents_settings, "DESCRIBE_SCHEMA", True)
+        monkeypatch.setattr(
+            datasource_settings, "DESCRIPTIONS_PATH", str(tmp_path / "table_notes.md")
+        )
+        descriptions.invalidate()
+        schema_describer.forget()
+
+        real = provider.complete
+        calls: list[str] = []
+
+        def complete(*, system, user, **kw):
+            if "table catalog" in system:
+                calls.append(user)
+                return "customers: mijozlar, xaridorlar\norders: buyurtmalar, savdo"
+            return real(system=system, user=user, **kw)
+
+        monkeypatch.setattr(provider, "complete", complete)
+        schema_cache.invalidate()
+        return calls
+
+    def test_the_words_reach_the_catalog_the_router_reads(
+        self,
+        ready_client: TestClient,
+        provider: FakeProvider,
+        monkeypatch: pytest.MonkeyPatch,
+        tmp_path,
+    ):
+        self._describing(monkeypatch, tmp_path, provider)
+        ask(ready_client, "Show me every customer")
+
+        router_call = provider.find_call("choose which database tables")
+        assert "mijozlar, xaridorlar" in router_call["system"], (
+            "the catalog still has no words a question could match"
+        )
+
+    def test_it_describes_once_and_not_again(
+        self,
+        ready_client: TestClient,
+        provider: FakeProvider,
+        monkeypatch: pytest.MonkeyPatch,
+        tmp_path,
+    ):
+        """The cost is per schema. Per question it would be a permanent tax."""
+        calls = self._describing(monkeypatch, tmp_path, provider)
+        ask(ready_client, "Show me every customer")
+        ask(ready_client, "Show me every customer")
+        ask(ready_client, "Show me every customer")
+        assert len(calls) == 1
+
+    def test_a_schema_it_cannot_describe_is_not_retried_every_question(
+        self,
+        ready_client: TestClient,
+        provider: FakeProvider,
+        monkeypatch: pytest.MonkeyPatch,
+        tmp_path,
+    ):
+        """A provider that is down must not add a call to every later question."""
+        from src.agents import schema_describer
+        from src.agents.config import agents_settings
+        from src.datasource import descriptions, schema_cache
+
+        monkeypatch.setattr(agents_settings, "DESCRIBE_SCHEMA", True)
+        monkeypatch.setattr(
+            datasource_settings, "DESCRIPTIONS_PATH", str(tmp_path / "table_notes.md")
+        )
+        descriptions.invalidate()
+        schema_describer.forget()
+        schema_cache.invalidate()
+
+        real = provider.complete
+        calls: list[str] = []
+
+        def complete(*, system, user, **kw):
+            if "table catalog" in system:
+                calls.append(user)
+                return "nothing usable here"
+            return real(system=system, user=user, **kw)
+
+        monkeypatch.setattr(provider, "complete", complete)
+        ask(ready_client, "Show me every customer")
+        ask(ready_client, "Show me every customer")
+        assert len(calls) == 1

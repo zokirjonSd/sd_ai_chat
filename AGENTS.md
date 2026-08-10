@@ -34,7 +34,7 @@ pip install -e '.[dev,all]'          # 'all' = every AI provider SDK
 
 uvicorn src.main:app --reload        # http://127.0.0.1:8000
 
-pytest                               # 259 tests, all offline
+pytest                               # 268 tests, all offline
 pytest tests/test_chat.py -v         # one module
 pytest -k mask_preserves_length      # one behaviour
 
@@ -107,6 +107,15 @@ a comment is the only place the schema can carry the words the question uses. A
 local embedding model scored 4 of 6 without them and 6 of 6 with them, which is
 why there is no ML dependency here: the comment is the variable that matters,
 not the retriever. See [docs/optimization.md](docs/optimization.md).
+
+`data/table_notes.md` (`DB_DESCRIPTIONS_PATH`) is the same words for a database
+nobody wants to alter. `agents/schema_describer.py` writes one line per table —
+**once per schema**, cached against a hash of the table names, so a migration
+costs one call and a question costs none. A failure is remembered in memory too:
+without that, a schema the model cannot describe would be retried on every
+question, turning a one-off into a permanent tax. Generated lines fill only the
+tables the database did not comment itself, and a line corrected by hand
+survives the next regeneration.
 
 **Structural** — in code and prompts, true of every database. `ORDER BY ... DESC`
 is a sort direction and not an attack; an empty table cannot answer anything, so

@@ -32,6 +32,15 @@ class AgentsConfig(BaseSettings):
     # Each one costs context and widens the space of wrong joins.
     MAX_ROUTED_TABLES: int = 12
 
+    # One line of plain words per table, written once per schema and cached to
+    # disk. The schema is English and the questions are not, so `d0_order` and
+    # "savdo" share nothing a retriever can use -- measured at 0 of 6 real
+    # questions, and 6 of 6 once the words were there. Set DESCRIBE_SCHEMA to
+    # False to skip the one call and leave routing as it was.
+    DESCRIBE_SCHEMA: bool = True
+    DESCRIPTION_LANGUAGE: str = "Uzbek"
+    DESCRIPTION_MAX_CHARS: int = 120
+
     # How many result rows the answering agent is shown when the table is drawn
     # in code. It only has to write the sentence around the table, and a sample
     # is enough to do that: sending all 200 rows cost ~5,600 input tokens and

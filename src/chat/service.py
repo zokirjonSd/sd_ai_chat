@@ -9,7 +9,7 @@ from __future__ import annotations
 import logging
 
 from src import providers
-from src.agents import guard, responder, sql_writer, table_router
+from src.agents import guard, responder, schema_describer, sql_writer, table_router
 from src.agents.exceptions import NeedsLookup, SchemaCannotAnswer
 from src.agents.schemas import Verdict
 from src.chat import journal
@@ -103,6 +103,17 @@ def _run(ctx: ChatContext, user_input: str, record: dict) -> TurnResult:
     snapshot = schema_cache.current()
     if not snapshot.ready:
         return TurnResult(answer=NO_DATABASE, stage=Stage.ROUTE, verdict=verdict)
+
+    # Once per schema, not per question: give every table a line of words in the
+    # language questions are asked in. `d0_order` and "savdo" share nothing, so
+    # without this the catalog is unsearchable by anything but a model. Costs one
+    # call the first time a new schema is seen, then nothing.
+    #
+    # It runs here rather than at startup because it needs a key, and keys
+    # arrive with a user. The first question after a migration pays for it.
+    if schema_describer.ensure(ctx, snapshot):
+        schema_cache.invalidate()
+        snapshot = schema_cache.current()
 
     # 2. Pick the tables this question needs. The SQL agent sees only these --
     #    describing a whole database on every message is neither affordable nor

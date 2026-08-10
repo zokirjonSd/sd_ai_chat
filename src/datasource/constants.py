@@ -6,6 +6,12 @@ import re
 
 NO_DATA_SENTINEL = "ERROR: Data not available in schema."
 
+# `d0_order: buyurtmalar, savdo, sotuv` -- one line per table, as written by
+# agents/schema_describer.py and stored by datasource/descriptions.py.
+DESCRIPTION_LINE_RE = re.compile(
+    r"^\s*(?P<table>[A-Za-z_][A-Za-z0-9_]*)\s*:\s*(?P<words>[^\n]+?)\s*$", re.M
+)
+
 # How the SQL agent asks what a value actually looks like in the database,
 # instead of guessing it: `LOOKUP: d0_client.NAME ~ pradaja`.
 #

@@ -37,6 +37,7 @@ GUARD = load("guard")
 RESPONDER = load("responder")
 SQL_WRITER = load("sql_writer")
 TABLE_ROUTER = load("table_router")
+SCHEMA_DESCRIBER = load("schema_describer")  # once per schema, not per question
 EXAMPLE_WRITER = load("example_writer")  # setup-time only, not in the chat path
 
 
