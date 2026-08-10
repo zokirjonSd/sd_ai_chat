@@ -1,5 +1,3 @@
-
-
 class TestNotes:
     """Facts about one database, kept where a human can edit them.
 
@@ -135,3 +133,59 @@ class TestWorkedExamples:
         examples.invalidate()
         assert examples.pairs() == []
         assert examples.block("anything") == ""
+
+
+class TestWhatTheDatabaseRejects:
+    """A driver error must arrive as something the pipeline can act on.
+
+    A raw `pymysql.Error` travelled straight past `ask()` and out as a 500.
+    """
+
+    def _fake_driver(self, monkeypatch, errno: int, message: str):
+        import contextlib
+
+        from src.datasource import service
+
+        class FakeError(Exception):
+            pass
+
+        class FakeCursor:
+            def execute(self, sql, args=None):
+                raise FakeError(errno, message)
+
+            def fetchall(self):
+                return []
+
+        class FakeConn:
+            @contextlib.contextmanager
+            def cursor(self):
+                yield FakeCursor()
+
+            def close(self):
+                pass
+
+        monkeypatch.setattr(service, "_driver", lambda: type("m", (), {"Error": FakeError}))
+        monkeypatch.setattr(service, "connect", lambda dsn: FakeConn())
+        return service
+
+    def test_a_query_the_server_rejects_becomes_QueryFailed(self, monkeypatch):
+        import pytest as _pytest
+
+        from src.datasource.exceptions import QueryFailed
+
+        service = self._fake_driver(
+            monkeypatch, 1055, "Expression #2 of SELECT list is not in GROUP BY clause"
+        )
+        with _pytest.raises(QueryFailed) as caught:
+            service.run_select("mysql://x/y", "SELECT a, b FROM t GROUP BY a")
+        assert "GROUP BY" in caught.value.message
+
+    def test_a_missing_column_still_means_the_snapshot_moved(self, monkeypatch):
+        """1054 keeps its own meaning -- re-read the schema, do not rewrite the SQL."""
+        import pytest as _pytest
+
+        from src.datasource.exceptions import SchemaOutOfDate
+
+        service = self._fake_driver(monkeypatch, 1054, "Unknown column 'x' in field list")
+        with _pytest.raises(SchemaOutOfDate):
+            service.run_select("mysql://x/y", "SELECT x FROM t")

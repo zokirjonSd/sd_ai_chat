@@ -15,7 +15,7 @@ from urllib.parse import quote, unquote, urlparse
 
 from src.datasource.config import datasource_settings
 from src.datasource.constants import STALE_SCHEMA_ERRNOS
-from src.datasource.exceptions import DatabaseUnavailable, SchemaOutOfDate
+from src.datasource.exceptions import DatabaseUnavailable, QueryFailed, SchemaOutOfDate
 
 DEFAULT_PORT = 3306
 
@@ -106,6 +106,12 @@ def run_select(dsn: str, sql: str) -> list[dict[str, Any]]:
     Raises `SchemaOutOfDate` when the database says a named table or column does
     not exist -- the caller re-reads the schema and tries again, which is what
     keeps a long session usable across a deploy.
+
+    Every other rejection becomes `QueryFailed`, carrying the database's own
+    words. Those are the SQL a model gets wrong -- `ONLY_FULL_GROUP_BY`, an
+    ambiguous column after a join, a function this server does not have -- and
+    they used to travel up as a raw driver error, past `ask()`, and out as a 500
+    with nothing written to the journal.
     """
     pymysql = _driver()
     conn = connect(dsn)
@@ -116,7 +122,7 @@ def run_select(dsn: str, sql: str) -> list[dict[str, Any]]:
             except pymysql.Error as exc:
                 if exc.args and exc.args[0] in STALE_SCHEMA_ERRNOS:
                     raise SchemaOutOfDate(str(exc.args[-1])[:200]) from exc
-                raise
+                raise QueryFailed(str(exc.args[-1] if exc.args else exc)[:300]) from exc
             return list(cur.fetchall())
     finally:
         conn.close()

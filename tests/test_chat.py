@@ -491,3 +491,103 @@ class TestTheQuestionJournal:
         monkeypatch.setattr(chat_settings, "JOURNAL_PATH", "")
         ask(ready_client, "Show me every customer")
         assert not path.exists()
+
+
+class TestCorrectingAQueryTheDatabaseRejected:
+    """`ONLY_FULL_GROUP_BY` and friends: the SQL a model gets wrong.
+
+    These used to escape `ask()` entirely -- past every handler in the pipeline,
+    out through FastAPI's catch-all, and back to the browser as a 500 with
+    nothing written to the journal. Now the database's own words go back to the
+    agent that wrote the query, once.
+    """
+
+    def _rejecting_once(self, monkeypatch: pytest.MonkeyPatch, error: str):
+        """Fail the first execution, succeed on the second."""
+        from src.datasource.exceptions import QueryFailed
+
+        attempts: list[str] = []
+
+        def run(dsn, sql):
+            attempts.append(sql)
+            if len(attempts) == 1:
+                raise QueryFailed(error)
+            return [{"full_name": "Ann"}, {"full_name": "Bek"}]
+
+        monkeypatch.setattr(datasource_service, "run_select", run)
+        return attempts
+
+    def test_the_error_goes_back_to_the_sql_agent(
+        self, ready_client: TestClient, provider: FakeProvider, monkeypatch: pytest.MonkeyPatch
+    ):
+        self._rejecting_once(monkeypatch, "Expression #2 of SELECT list is not in GROUP BY")
+        provider.calls.clear()
+
+        body = ask(ready_client, "Show me every customer")
+
+        retry = [c for c in provider.calls if "<previous_attempt>" in c["user"]]
+        assert len(retry) == 1, "the SQL agent was asked again, exactly once"
+        assert "not in GROUP BY" in retry[0]["user"]
+        assert "Ann" in body["answer"], "and the corrected query answered the question"
+
+    def test_the_database_error_is_never_shown_to_the_user(
+        self, ready_client: TestClient, monkeypatch: pytest.MonkeyPatch
+    ):
+        """It names tables and columns -- the same rule as a validator rejection."""
+        from src.datasource.exceptions import QueryFailed
+
+        def always_fails(dsn, sql):
+            raise QueryFailed("Unknown column 'd0_client.SECRET_BALANCE' in field list")
+
+        monkeypatch.setattr(datasource_service, "run_select", always_fails)
+        body = ask(ready_client, "Show me every customer")
+
+        assert "SECRET_BALANCE" not in body["answer"]
+        assert "d0_client" not in body["answer"]
+
+    def test_a_rejected_query_is_never_a_500(
+        self, ready_client: TestClient, monkeypatch: pytest.MonkeyPatch
+    ):
+        """`ask()` promises never to raise for an ordinary failure. This was one."""
+        from src.datasource.exceptions import QueryFailed
+
+        def always_fails(dsn, sql):
+            raise QueryFailed("You have an error in your SQL syntax")
+
+        monkeypatch.setattr(datasource_service, "run_select", always_fails)
+        response = ready_client.post("/api/chat", data={"message": "Show me every customer"})
+        assert response.status_code == 200
+
+    def test_it_retries_once_and_not_twice(
+        self, ready_client: TestClient, monkeypatch: pytest.MonkeyPatch
+    ):
+        """A model that cannot fix it on the second look does not on the fifth."""
+        from src.datasource.exceptions import QueryFailed
+
+        attempts: list[str] = []
+
+        def always_fails(dsn, sql):
+            attempts.append(sql)
+            raise QueryFailed("still broken")
+
+        monkeypatch.setattr(datasource_service, "run_select", always_fails)
+        ask(ready_client, "Show me every customer")
+        assert len(attempts) == 2
+
+    def test_the_retry_is_recorded_in_the_journal(
+        self, ready_client: TestClient, monkeypatch: pytest.MonkeyPatch, tmp_path
+    ):
+        """How often this fires is the measurement that says whether it earns its call."""
+        import json
+
+        from src.chat.config import chat_settings
+
+        path = tmp_path / "questions.jsonl"
+        monkeypatch.setattr(chat_settings, "JOURNAL_PATH", str(path))
+        self._rejecting_once(monkeypatch, "Expression #2 of SELECT list is not in GROUP BY")
+
+        ask(ready_client, "Show me every customer")
+
+        entry = json.loads(path.read_text(encoding="utf-8").splitlines()[-1])
+        assert entry["retried"] is True
+        assert "sql_retry" in entry["ms"]

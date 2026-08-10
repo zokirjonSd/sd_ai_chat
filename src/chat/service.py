@@ -26,11 +26,28 @@ from src.chat.schemas import TurnResult
 from src.datasource import schema_cache, sql_guard
 from src.datasource import service as datasource_service
 from src.datasource.config import datasource_settings
-from src.datasource.exceptions import DatabaseUnavailable, SchemaOutOfDate, UnsafeSQLError
+from src.datasource.exceptions import (
+    DatabaseUnavailable,
+    QueryFailed,
+    SchemaOutOfDate,
+    UnsafeSQLError,
+)
 from src.datasource.schemas import SafeQuery
 from src.sessions.models import ChatContext, Page, Turn
 
 log = logging.getLogger(__name__)
+
+# Everything the one corrective attempt can fail with. Listed rather than caught
+# broadly: a bug in the retry path should still surface as a bug.
+_RETRY_FAILURES = (
+    QueryFailed,
+    SchemaOutOfDate,
+    DatabaseUnavailable,
+    UnsafeSQLError,
+    SchemaCannotAnswer,
+    providers.ProviderError,
+)
+
 
 def ask(ctx: ChatContext, user_input: str) -> TurnResult:
     """Run one message end to end. Never raises for an ordinary failure."""
@@ -137,10 +154,37 @@ def _run(ctx: ChatContext, user_input: str, record: dict) -> TurnResult:
         log.exception("sql agent failed")
         return TurnResult(answer=GENERIC_ERROR, stage=Stage.SQL, verdict=verdict)
 
-    # 4. Execute against a read-only connection.
+    # 4. Execute against a read-only connection. A query the database rejects on
+    #    its own terms gets exactly one more attempt, with the error handed back
+    #    to the agent that wrote it.
     try:
         with journal.timed(record, "execute"):
             rows = _execute(safe.sql)
+    except QueryFailed as first:
+        # `ONLY_FULL_GROUP_BY`, an ambiguous column after a join, a function this
+        # server does not have -- the ordinary mistakes a model makes writing
+        # SQL, and ones it can nearly always fix when told which. The error goes
+        # to the agent, never to the user: it names tables and columns.
+        #
+        # Exactly once. A model that cannot fix it on the second look does not
+        # fix it on the fifth, and each attempt is a call the user waits for.
+        log.info("generated SQL was rejected, retrying once: %s", first.message)
+        record["retried"] = True
+        try:
+            with journal.timed(record, "sql_retry"):
+                safe = sql_writer.write_sql(
+                    ctx,
+                    verdict.clean_query,
+                    schema_block,
+                    retry=sql_writer.retry_block(safe.sql, first.message),
+                )
+            with journal.timed(record, "execute_retry"):
+                rows = _execute(safe.sql)
+        except _RETRY_FAILURES as second:
+            log.warning("the corrected query did not run either: %s", second)
+            return TurnResult(
+                answer=NO_SCHEMA_MATCH, stage=Stage.EXECUTE, verdict=verdict, sql=safe.sql
+            )
     except SchemaOutOfDate:
         # The database just told us the snapshot is wrong -- the most reliable
         # staleness signal there is. Drop it and let the user retry; answering
@@ -254,6 +298,12 @@ def _paginate(ctx: ChatContext, verdict: Verdict | None, record: dict) -> TurnRe
     try:
         with journal.timed(record, "execute"):
             rows = _execute(sql)
+    except QueryFailed as exc:
+        # No retry here: nothing was regenerated, so there is nothing to correct.
+        # This query ran a moment ago, so a rejection now means the database
+        # moved under it.
+        log.warning("the stored query stopped running: %s", exc.message)
+        return TurnResult(answer=SCHEMA_CHANGED, stage=Stage.EXECUTE, verdict=verdict, sql=sql)
     except SchemaOutOfDate:
         schema_cache.invalidate()
         return TurnResult(answer=SCHEMA_CHANGED, stage=Stage.EXECUTE, verdict=verdict, sql=sql)

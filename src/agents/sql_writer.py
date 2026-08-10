@@ -29,7 +29,27 @@ def build_system() -> str:
     )
 
 
-def build_user_content(ctx: ChatContext, clean_query: str, schema_block: str) -> str:
+def retry_block(failed_sql: str, error: str) -> str:
+    """What the database said about the last attempt, for one more try.
+
+    The error names tables and columns, so it is never shown to the user -- but
+    the agent reading it already holds the schema, so it costs nothing to show
+    it here and it is by far the most useful thing available: `ONLY_FULL_GROUP_BY`
+    or "column x is ambiguous" says exactly what to change.
+    """
+    return (
+        "<previous_attempt>\n"
+        f"This SQL was rejected by the database:\n{failed_sql}\n\n"
+        f"The database said:\n{error}\n\n"
+        "Write a corrected query for the same question. Fix the specific fault "
+        "named above rather than starting over, and do not repeat the query.\n"
+        "</previous_attempt>\n\n"
+    )
+
+
+def build_user_content(
+    ctx: ChatContext, clean_query: str, schema_block: str, retry: str = ""
+) -> str:
     """The routed schema, worked examples, prior question/SQL pairs, then the question.
 
     Past SQL is the useful part of the history here -- it shows the model the
@@ -44,16 +64,21 @@ def build_user_content(ctx: ChatContext, clean_query: str, schema_block: str) ->
     )
     return (
         f"<schema>\n{schema_block}\n</schema>\n\n"
-        f"{notes.block()}{examples.block(clean_query)}{history}{clean_query}"
+        f"{notes.block()}{examples.block(clean_query)}{history}{retry}{clean_query}"
     )
 
 
-def write_sql(ctx: ChatContext, clean_query: str, schema_block: str) -> SafeQuery:
-    """Generate SQL and hand back only what passes the deterministic validator."""
+def write_sql(ctx: ChatContext, clean_query: str, schema_block: str, retry: str = "") -> SafeQuery:
+    """Generate SQL and hand back only what passes the deterministic validator.
+
+    `retry` carries what the database said about a previous attempt. A corrected
+    query goes through `sql_guard.validate()` exactly like a first one -- the
+    retry buys another chance at being *right*, never at being allowed.
+    """
     raw = base.call(
         ctx,
         system=build_system(),
-        user=build_user_content(ctx, clean_query, schema_block),
+        user=build_user_content(ctx, clean_query, schema_block, retry),
         max_tokens=2048,
         effort=agents_settings.SQL_EFFORT,
     )
