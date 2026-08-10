@@ -88,6 +88,42 @@ class TestHappyPath:
         body = ask(ready_client, "Show me every customer")
         assert "| Name 19 | Tashkent |" in body["answer"]
 
+    def test_a_matching_example_reaches_the_sql_agent(
+        self, ready_client: TestClient, provider: FakeProvider, monkeypatch, tmp_path
+    ):
+        """The first question of a session has no history to learn a join from."""
+        from src.datasource import examples
+
+        path = tmp_path / "examples.md"
+        path.write_text(
+            "Q: mijozlar ro'yxati\nA: SELECT full_name FROM customers\n", encoding="utf-8"
+        )
+        monkeypatch.setattr(datasource_settings, "EXAMPLES_PATH", str(path))
+        examples.invalidate()
+
+        ask(ready_client, "mijozlarni ko'rsat")
+
+        sent = provider.find_call("SQL Developer")["user"]
+        assert "<worked_examples>" in sent
+        assert "SELECT full_name FROM customers" in sent
+
+    def test_an_unrelated_question_carries_no_examples(
+        self, ready_client: TestClient, provider: FakeProvider, monkeypatch, tmp_path
+    ):
+        from src.datasource import examples
+
+        path = tmp_path / "examples.md"
+        path.write_text(
+            "Q: mijozlar ro'yxati\nA: SELECT full_name FROM customers\n", encoding="utf-8"
+        )
+        monkeypatch.setattr(datasource_settings, "EXAMPLES_PATH", str(path))
+        examples.invalidate()
+
+        ask(ready_client, "Show me every order total")
+
+        sent = provider.find_call("SQL Developer")["user"]
+        assert "<worked_examples>" not in sent
+
     def test_chat_page_loads(self, ready_client: TestClient):
         """No table count or model name in the header — the person asking a
         business question does not need either."""

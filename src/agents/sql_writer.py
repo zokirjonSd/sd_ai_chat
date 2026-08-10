@@ -9,7 +9,7 @@ from __future__ import annotations
 from src.agents import base, prompts
 from src.agents.config import agents_settings
 from src.agents.exceptions import SchemaCannotAnswer
-from src.datasource import notes, sql_guard
+from src.datasource import examples, notes, sql_guard
 from src.datasource.config import datasource_settings
 from src.datasource.schemas import SafeQuery
 from src.sessions.models import ChatContext
@@ -30,16 +30,22 @@ def build_system() -> str:
 
 
 def build_user_content(ctx: ChatContext, clean_query: str, schema_block: str) -> str:
-    """The routed schema, prior question/SQL pairs, then the current question.
+    """The routed schema, worked examples, prior question/SQL pairs, then the question.
 
     Past SQL is the useful part of the history here -- it shows the model the
     joins and filters it already settled on, so a follow-up stays consistent.
+    The worked examples do the same job for the *first* question of a session,
+    which has no history to learn from and is where a wrong join path is most
+    likely. Both go in the user turn: the system prompt is the cached prefix.
     """
     history = base.history_block(
         "recent_queries",
         [f"Q: {q}\nA: {sql}" for q, sql in ctx.recent_pairs()],
     )
-    return f"<schema>\n{schema_block}\n</schema>\n\n{notes.block()}{history}{clean_query}"
+    return (
+        f"<schema>\n{schema_block}\n</schema>\n\n"
+        f"{notes.block()}{examples.block(clean_query)}{history}{clean_query}"
+    )
 
 
 def write_sql(ctx: ChatContext, clean_query: str, schema_block: str) -> SafeQuery:

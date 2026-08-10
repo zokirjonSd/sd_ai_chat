@@ -38,6 +38,14 @@ class DatasourceConfig(BaseSettings):
     NOTES_PATH: str = "data/notes.md"
     NOTES_MAX_CHARS: int = 4000
 
+    # Worked question -> SQL pairs for this database. A note states a join; an
+    # example shows it. See src/datasource/examples.py.
+    EXAMPLES_PATH: str = "data/examples.md"
+    EXAMPLES_MAX_CHARS: int = 20000
+    # How many are sent with one question. Enough to show a join style and a
+    # date filter; small enough that the prompt stays about the question.
+    EXAMPLES_TOP_K: int = 3
+
     STATEMENT_TIMEOUT_MS: int = 5000
     CONNECT_TIMEOUT_S: int = 8
 
