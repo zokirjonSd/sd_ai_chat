@@ -367,3 +367,23 @@ class TestRoutingWithoutAModel:
             ]
 
         assert by_words(Snapshot(), "name") is None
+
+    def test_a_follow_up_does_not_quietly_change_tables(self):
+        """ "You have 9 bonus packages" followed by "you have none".
+
+        Words have no memory. When they lead somewhere other than the tables the
+        last answer came from, this steps aside for the model, which is given
+        `<previous_tables>` and keeps the thread.
+        """
+        from src.agents.table_router import by_words
+
+        snapshot = self._snapshot(described=True)
+        assert by_words(snapshot, "mahsulot narxi qancha?") is not None
+        assert by_words(snapshot, "mahsulot narxi qancha?", previous=["d0_order"]) is None
+
+    def test_a_follow_up_on_the_same_subject_still_takes_the_fast_path(self):
+        from src.agents.table_router import by_words
+
+        snapshot = self._snapshot(described=True)
+        route = by_words(snapshot, "mahsulot narxi qancha?", previous=["d0_product"])
+        assert route is not None and "d0_product" in route.names

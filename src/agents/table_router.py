@@ -56,7 +56,7 @@ def _line(table: Table) -> str:
     return f"{table.name} {' '.join(c.name for c in table.columns)} {table.comment}"
 
 
-def by_words(snapshot, clean_query: str) -> TableRoute | None:
+def by_words(snapshot, clean_query: str, previous: list[str] | None = None) -> TableRoute | None:
     """Route without a model, or None when the words do not decide it.
 
     This is the whole point of describing the tables. Once each line carries the
@@ -103,6 +103,18 @@ def by_words(snapshot, clean_query: str) -> TableRoute | None:
         [snapshot.tables[i] for i in chosen],
         limit=agents_settings.MAX_ROUTED_TABLES,
     )
+
+    # A follow-up must not quietly change which tables answer a subject. That is
+    # how "you have 9 bonus packages" is followed by "you have none": the same
+    # question reaching a different table, with neither answer aware of the
+    # other. The model router is given `<previous_tables>` and keeps the thread;
+    # words have no memory, so when they lead somewhere else this steps aside
+    # rather than deciding. A genuine change of subject costs one model call,
+    # which is the right price for the one case that can contradict itself.
+    if previous and not ({t.name for t in tables} & set(previous)):
+        log.info("words routed away from %s; asking the model", previous)
+        return None
+
     return TableRoute(
         tables=tables,
         reason=f"matched on words ({explained:.0%} of the question)",
@@ -119,7 +131,7 @@ def choose(ctx: ChatContext, snapshot, clean_query: str) -> TableRoute:
     """
     # A question whose words already name their tables does not need a model to
     # be told so. This is the one call the pipeline can skip outright.
-    if (fast := by_words(snapshot, clean_query)) is not None:
+    if (fast := by_words(snapshot, clean_query, ctx.last_tables())) is not None:
         log.info("routed by words to %s", fast.names)
         return fast
 

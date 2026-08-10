@@ -34,7 +34,7 @@ pip install -e '.[dev,all]'          # 'all' = every AI provider SDK
 
 uvicorn src.main:app --reload        # http://127.0.0.1:8000
 
-pytest                               # 275 tests, all offline
+pytest                               # 277 tests, all offline
 pytest tests/test_chat.py -v         # one module
 pytest -k mask_preserves_length      # one behaviour
 
@@ -184,6 +184,16 @@ question and says so confidently. Three conditions, all of which must hold:
   useful threshold, which is what they did.
 - **Everything close to the winner comes too** (`ROUTE_NEAR_RATIO`). "Which
   clients ordered most" is two tables and one of them answers nothing.
+
+And one more, about the conversation rather than the question: **a follow-up
+must not quietly change which tables answer a subject.** Words have no memory,
+so when they lead somewhere other than the tables the last answer came from,
+the fast path steps aside. That is the guard against "you have 9 bonus
+packages" followed by "you have none" -- the same subject reaching a different
+table, with neither answer aware of the other. The model router is given
+`<previous_tables>` and keeps the thread. A genuine change of subject costs one
+model call, which is the right price for the one case that can contradict
+itself.
 
 Anything short of that falls through to the model, which is what ran before and
 still reads the notes. The journal records `routed_by` as `words` or `model`: a
