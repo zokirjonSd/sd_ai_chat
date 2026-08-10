@@ -34,7 +34,7 @@ pip install -e '.[dev,all]'          # 'all' = every AI provider SDK
 
 uvicorn src.main:app --reload        # http://127.0.0.1:8000
 
-pytest                               # 268 tests, all offline
+pytest                               # 275 tests, all offline
 pytest tests/test_chat.py -v         # one module
 pytest -k mask_preserves_length      # one behaviour
 
@@ -161,6 +161,34 @@ the structural knowledge comes with it — the local files start empty.
 
 Cost and accuracy work — measured token budget per stage, how to prepare a
 database for this, and how to evaluate changes — is in [docs/optimization.md](docs/optimization.md).
+
+## Routing without a model
+
+`table_router.by_words` answers first, and when it answers the router's model
+call does not happen. It is the one call the pipeline can skip outright, and it
+is only possible because every table carries a line of words a question might
+use -- see the descriptions above.
+
+It refuses far more readily than it answers, because a wrong route is the most
+expensive mistake here: the SQL agent is handed tables that cannot answer the
+question and says so confidently. Three conditions, all of which must hold:
+
+- **A distinctive word matched** (`ROUTE_MIN_SCORE`). A word is worth
+  `1 / tables containing it`, so `name`, `id` and `date` are worth almost
+  nothing. Without this, a question whose only match is a word every table
+  shares explains 100% of itself and names no table.
+- **The words explain most of the question** (`ROUTE_MIN_COVERAGE`), counting
+  only words that name something. "Eng ko'p buyurtma bergan mijozlar kimlar?"
+  is five stems and three of them -- eng, bergan, kimlar -- name nothing in any
+  schema and never will. Counting those put every real question below any
+  useful threshold, which is what they did.
+- **Everything close to the winner comes too** (`ROUTE_NEAR_RATIO`). "Which
+  clients ordered most" is two tables and one of them answers nothing.
+
+Anything short of that falls through to the model, which is what ran before and
+still reads the notes. The journal records `routed_by` as `words` or `model`: a
+shortcut nobody can measure is a shortcut nobody should trust.
+`AGENTS_ROUTE_BY_WORDS=false` turns it off.
 
 ## Checking a name before filtering on it
 

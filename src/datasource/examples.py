@@ -29,10 +29,9 @@ from __future__ import annotations
 import logging
 import re
 import threading
-from collections import Counter
 from pathlib import Path
 
-from src.datasource import sql_guard
+from src.datasource import matching, sql_guard
 from src.datasource.config import datasource_settings
 
 log = logging.getLogger(__name__)
@@ -41,20 +40,6 @@ _lock = threading.Lock()
 _cache: tuple[float, list[tuple[str, str]]] | None = None  # (mtime, pairs)
 
 _PAIR_RE = re.compile(r"^Q:\s*(?P<q>.+?)\n\s*A:\s*(?P<a>.+?)(?=\n\s*Q:|\Z)", re.S | re.M)
-# Unicode-aware on purpose: the questions people actually ask here are Uzbek and
-# Russian, and `[a-z]+` would score every one of them as having no words at all.
-_WORD_RE = re.compile(r"\w+")
-# Two letters or fewer is a preposition or a suffix in every language this app
-# sees, and matching on them produces noise rather than a neighbour.
-_MIN_WORD = 3
-
-# Words are matched on their first few letters, not whole. Uzbek and Russian
-# are agglutinative: "agent", "agentlar", "agentlarning" are one word wearing
-# three endings, and exact matching scores them as three unrelated ones -- which
-# it did, and "agent paketlari" retrieved nothing while an example about exactly
-# that sat in the file. Truncation is a blunt stemmer, but it is the one that
-# needs no dictionary and works the same in every language here.
-_STEM = 5
 
 
 def parse_pairs(text: str) -> list[tuple[str, str]]:
@@ -120,10 +105,6 @@ def pairs() -> list[tuple[str, str]]:
     return found
 
 
-def _words(text: str) -> set[str]:
-    return {w[:_STEM] for w in _WORD_RE.findall(text.lower()) if len(w) >= _MIN_WORD}
-
-
 def rank(question: str, candidates: list[tuple[str, str]]) -> list[tuple[str, str]]:
     """Examples sharing vocabulary with the question, closest first.
 
@@ -135,26 +116,8 @@ def rank(question: str, candidates: list[tuple[str, str]]) -> list[tuple[str, st
     Examples sharing nothing are left out entirely. Three unrelated queries
     teach the model nothing it did not already know and cost tokens to say so.
     """
-    asked = _words(question)
-    if not asked or not candidates:
-        return []
-
-    vocabularies = [_words(q) for q, _ in candidates]
-    frequency: Counter[str] = Counter()
-    for words in vocabularies:
-        frequency.update(words)
-
-    scored = []
-    for index, (pair, words) in enumerate(zip(candidates, vocabularies, strict=True)):
-        shared = asked & words
-        if not shared:
-            continue
-        # `index` only breaks ties, and keeps the order stable and file-ordered
-        # rather than arbitrary.
-        scored.append((-sum(1 / frequency[w] for w in shared), index, pair))
-
-    scored.sort()
-    return [pair for _, _, pair in scored]
+    ranked = matching.rank(matching.words(question), [matching.words(q) for q, _ in candidates])
+    return [candidates[index] for _, index in ranked]
 
 
 def block(question: str) -> str:

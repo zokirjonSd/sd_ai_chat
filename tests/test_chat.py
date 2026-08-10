@@ -733,11 +733,14 @@ class TestDescribingTheSchemaOnce:
         monkeypatch: pytest.MonkeyPatch,
         tmp_path,
     ):
+        from src.datasource import schema_cache
+
         self._describing(monkeypatch, tmp_path, provider)
         ask(ready_client, "Show me every customer")
 
-        router_call = provider.find_call("choose which database tables")
-        assert "mijozlar, xaridorlar" in router_call["system"], (
+        # Asserted on the catalog rather than on the router's prompt: once the
+        # words are there the router may not be called at all, which is the point.
+        assert "mijozlar, xaridorlar" in schema_cache.current().catalog_text, (
             "the catalog still has no words a question could match"
         )
 

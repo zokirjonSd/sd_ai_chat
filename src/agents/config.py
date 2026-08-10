@@ -32,6 +32,22 @@ class AgentsConfig(BaseSettings):
     # Each one costs context and widens the space of wrong joins.
     MAX_ROUTED_TABLES: int = 12
 
+    # Route without a model when the question's own words already name the
+    # tables. Only possible because every table carries a line of words -- see
+    # DESCRIBE_SCHEMA below. Refuses readily: a wrong route is the most
+    # expensive mistake here, so anything short of ROUTE_MIN_COVERAGE falls
+    # through to the model, which is what ran before.
+    ROUTE_BY_WORDS: bool = True
+    # How much of the question's distinctive vocabulary the chosen tables must
+    # explain. High on purpose -- this is a shortcut, not a replacement.
+    ROUTE_MIN_COVERAGE: float = 0.75
+    # Everything scoring within this much of the winner comes too. "Which
+    # clients ordered most" is two tables and one of them answers nothing.
+    ROUTE_NEAR_RATIO: float = 0.45
+    # The best table must be picked out by a word few tables share. A word worth
+    # less than this is in three or more of them and decides nothing.
+    ROUTE_MIN_SCORE: float = 0.5
+
     # One line of plain words per table, written once per schema and cached to
     # disk. The schema is English and the questions are not, so `d0_order` and
     # "savdo" share nothing a retriever can use -- measured at 0 of 6 real

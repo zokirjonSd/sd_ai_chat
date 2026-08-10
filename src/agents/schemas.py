@@ -57,6 +57,10 @@ class TableRoute:
 
     tables: list[Table]
     reason: str
+    # Whether the question's own words decided this, with no model call. Kept
+    # so the journal can say which path ran: a shortcut nobody can measure is a
+    # shortcut nobody should trust.
+    by_words: bool = False
 
     @property
     def found(self) -> bool:

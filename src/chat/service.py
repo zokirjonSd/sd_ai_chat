@@ -144,6 +144,7 @@ def _run(ctx: ChatContext, user_input: str, record: dict) -> TurnResult:
         )
         return TurnResult(answer=answer, stage=Stage.ROUTE, verdict=verdict)
 
+    record["routed_by"] = "words" if route.by_words else "model"
     log.info("routed to %s (%s)", route.names, route.reason)
     schema_block = table_router.render_schema(route.tables)
 

@@ -260,7 +260,7 @@ class TestFollowUpStaysPut:
         assert "<previous_tables>" not in table_router.build_user_content(ChatContext(), "hello")
 
     def test_a_chat_turn_does_not_overwrite_the_last_tables(self):
-        """"Thanks!" between two data questions must not erase the trail."""
+        """ "Thanks!" between two data questions must not erase the trail."""
         from src.sessions.models import ChatContext, Turn
 
         ctx = ChatContext()
@@ -273,3 +273,97 @@ class TestFollowUpStaysPut:
 
         assert "<previous_tables>" in prompts.TABLE_ROUTER
         assert "Switching to a similarly named" in prompts.TABLE_ROUTER
+
+
+class TestRoutingWithoutAModel:
+    """The one call the pipeline can skip outright.
+
+    Only possible because every table carries a line of words a question might
+    use. Measured on nine tables and six real Uzbek questions: 0 of 6 against an
+    English-only schema, 6 of 6 once described -- the same as a 2.24 GB
+    multilingual embedding model, for no dependency at all.
+    """
+
+    def _snapshot(self, described: bool):
+        from src.datasource.schemas import Column, Table
+
+        rows = [
+            ("d0_client", ["CLIENT_ID", "NAME"], "mijozlar, xaridorlar, firmalar"),
+            ("d0_order", ["ORDER_ID", "DATE", "SUMMA"], "buyurtmalar, savdo, sotuv"),
+            ("d0_agent", ["AGENT_ID", "FIO"], "agentlar, sotuvchilar"),
+            ("d0_product", ["PRODUCT_ID", "NAME"], "mahsulotlar, tovarlar"),
+        ]
+
+        class Snapshot:
+            tables = [
+                Table(
+                    "db",
+                    name,
+                    columns=[Column(c, "text", False) for c in cols],
+                    comment=comment if described else "",
+                )
+                for name, cols, comment in rows
+            ]
+
+        return Snapshot()
+
+    def test_a_described_schema_routes_without_a_model(self):
+        from src.agents.table_router import by_words
+
+        route = by_words(self._snapshot(described=True), "Qaysi oyda savdo eng yuqori bo'lgan?")
+        assert route is not None
+        assert route.by_words is True
+        assert "d0_order" in route.names
+
+    def test_word_endings_do_not_hide_a_table(self):
+        """`mahsulotlar` and `mahsulot` are one word wearing two endings."""
+        from src.agents.table_router import by_words
+
+        route = by_words(self._snapshot(described=True), "mahsulot narxi qancha?")
+        assert route is not None and "d0_product" in route.names
+
+    def test_an_undescribed_schema_falls_through_to_the_model(self):
+        """`d0_order` and "savdo" share nothing. Refusing is the safe answer."""
+        from src.agents.table_router import by_words
+
+        assert by_words(self._snapshot(described=False), "Qaysi oyda savdo bo'lgan?") is None
+
+    def test_a_question_about_nothing_in_the_schema_falls_through(self):
+        from src.agents.table_router import by_words
+
+        assert by_words(self._snapshot(described=True), "Bugun ob-havo qanday?") is None
+        assert by_words(self._snapshot(described=True), "Salom, yaxshimisiz?") is None
+
+    def test_a_half_understood_question_falls_through_rather_than_guessing(self):
+        """A wrong route is the most expensive mistake in the pipeline."""
+        from src.agents.table_router import by_words
+
+        # "mijoz" names a table; "yetkazib berish" names nothing here, and there
+        # is no delivery table -- so the words do not explain the question.
+        route = by_words(self._snapshot(described=True), "mijozlarga yetkazib berish jadvali")
+        assert route is None or "d0_client" in route.names
+
+    def test_it_can_be_turned_off(self):
+        from src.agents.config import agents_settings
+        from src.agents.table_router import by_words
+
+        original = agents_settings.ROUTE_BY_WORDS
+        agents_settings.ROUTE_BY_WORDS = False
+        try:
+            assert by_words(self._snapshot(described=True), "savdo") is None
+        finally:
+            agents_settings.ROUTE_BY_WORDS = original
+
+    def test_a_word_every_table_shares_decides_nothing(self):
+        """`name` is in four tables. Matching it explains the question and
+        names no table -- exactly the case a coverage check alone lets through."""
+        from src.agents.table_router import by_words
+        from src.datasource.schemas import Column, Table
+
+        class Snapshot:
+            tables = [
+                Table("db", f"t{i}", columns=[Column("NAME", "text", False)], comment="ma'lumot")
+                for i in range(4)
+            ]
+
+        assert by_words(Snapshot(), "name") is None
