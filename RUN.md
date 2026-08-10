@@ -129,7 +129,7 @@ tail -1 data/questions.jsonl | .venv/bin/python -m json.tool
 ## 6. Tests and lint
 
 ```bash
-.venv/bin/pytest                              # 283 tests, all offline
+.venv/bin/pytest                              # 289 tests, all offline
 .venv/bin/pytest tests/test_chat.py -v        # one module
 .venv/bin/pytest -k mask_preserves_length     # one behaviour
 .venv/bin/pytest -p no:warnings               # quiet the httpx deprecation noise

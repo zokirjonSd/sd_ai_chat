@@ -39,7 +39,7 @@ is absent is simply hidden from the picker.
 ## Tests
 
 ```bash
-pytest                          # 283 tests
+pytest                          # 289 tests
 ruff check src tests
 ```
 

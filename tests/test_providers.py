@@ -95,3 +95,81 @@ def test_verdict_schema_survives_every_dialect():
     for field in ("status", "clean_query", "message"):
         assert field in gemini["properties"]
         assert field in VERDICT_SCHEMA["required"]
+
+
+class TestTheGeminiModelPicker:
+    """ListModels returns what Google published; not what this key can call.
+
+    A retired model is still listed, then answers 404 -- or on the free tier a
+    429 with `limit: 0`. Offering one means the person picks it, setup fails,
+    and they pick again until something works.
+    """
+
+    def model(self, name, *, desc="", thinking=None, actions=("generateContent",)):
+        class M:
+            pass
+
+        m = M()
+        m.name = f"models/{name}"
+        m.description = desc
+        m.thinking = thinking
+        m.supported_actions = list(actions)
+        m.display_name = None
+        return m
+
+    def usable(self, raw):
+        from src.providers.gemini import GeminiProvider
+
+        return [m.id for m in GeminiProvider()._usable(raw)]
+
+    def test_a_model_described_as_deprecated_is_not_offered(self):
+        raw = [
+            self.model("gemini-2.5-flash"),
+            self.model("gemini-2.5-pro", desc="Deprecated: use gemini-3 instead."),
+        ]
+        assert self.usable(raw) == ["gemini-2.5-flash"]
+
+    def test_old_generations_are_dropped_without_naming_them(self):
+        """Worked out from the list, so a new generation moves this on its own."""
+        raw = [
+            self.model("gemini-1.0-pro"),
+            self.model("gemini-1.5-flash"),
+            self.model("gemini-2.0-flash"),
+            self.model("gemini-2.5-flash"),
+            self.model("gemini-3-pro"),
+        ]
+        assert self.usable(raw) == ["gemini-3-pro", "gemini-2.5-flash"]
+
+    def test_a_latest_alias_survives_whatever_is_retired(self):
+        """It points at what Google serves today, which is the whole point."""
+        raw = [
+            self.model("gemini-1.5-pro"),
+            self.model("gemini-3-pro"),
+            self.model("gemini-flash-latest"),
+        ]
+        assert "gemini-flash-latest" in self.usable(raw)
+
+    def test_a_model_that_cannot_generate_is_not_offered(self):
+        raw = [
+            self.model("gemini-2.5-flash"),
+            self.model("gemini-embedding-001", actions=("embedContent",)),
+        ]
+        assert self.usable(raw) == ["gemini-2.5-flash"]
+
+    def test_effort_comes_from_the_api_rather_than_the_name(self):
+        from src.providers.gemini import GeminiProvider
+
+        raw = [
+            self.model("gemini-9-flash", thinking=True),
+            self.model("gemini-9-lite", thinking=False),
+        ]
+        got = {m.id: m.supports_effort for m in GeminiProvider()._usable(raw)}
+        assert got == {"gemini-9-flash": True, "gemini-9-lite": False}
+
+    def test_an_empty_result_is_an_error_rather_than_an_empty_picker(self):
+        import pytest as _pytest
+
+        from src.providers.exceptions import ProviderError
+
+        with _pytest.raises(ProviderError):
+            self.usable([self.model("gemini-embedding-001", actions=("embedContent",))])

@@ -34,7 +34,7 @@ pip install -e '.[dev,all]'          # 'all' = every AI provider SDK
 
 uvicorn src.main:app --reload        # http://127.0.0.1:8000
 
-pytest                               # 283 tests, all offline
+pytest                               # 289 tests, all offline
 pytest tests/test_chat.py -v         # one module
 pytest -k mask_preserves_length      # one behaviour
 
@@ -379,7 +379,15 @@ Anthropic-only; the others cache prefixes implicitly).
   mode needs every property in `required` and `additionalProperties: false`; Gemini rejects
   `additionalProperties` and gets it stripped. `tests/test_providers.py` pins this. A change
   that breaks one vendor turns Agent 1 into a block-everything filter, silently.
-- Model lists are fetched live via `list_models()`, never hardcoded.
+- Model lists are fetched live via `list_models()`, never hardcoded. Gemini
+  needs a second step: `ListModels` returns everything Google has published,
+  including generations it will not serve to a new key -- reported as a 404, or
+  on the free tier as a 429 with `limit: 0`. `gemini._usable` drops those on two
+  live signals, not a list of names: a description saying the model is retired,
+  and a generation older than the newest two (worked out from the list itself,
+  so a new generation moves it on its own). `-latest` aliases are always kept --
+  they point at what Google serves today. Without this a picker offers twenty
+  models of which three answer, and the user finds out one failed setup at a time.
 - Sampling params (`temperature`, `top_p`) are used nowhere; recent Anthropic models reject
   them. Depth is `effort`, mapped per provider.
 
