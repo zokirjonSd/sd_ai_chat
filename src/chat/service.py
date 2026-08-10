@@ -12,6 +12,7 @@ from src import providers
 from src.agents import guard, responder, sql_writer, table_router
 from src.agents.exceptions import SchemaCannotAnswer
 from src.agents.schemas import Verdict
+from src.chat import journal
 from src.chat.constants import (
     GENERIC_ERROR,
     NEXT_PAGE_LABEL,
@@ -31,14 +32,22 @@ from src.sessions.models import ChatContext, Page, Turn
 
 log = logging.getLogger(__name__)
 
-
 def ask(ctx: ChatContext, user_input: str) -> TurnResult:
     """Run one message end to end. Never raises for an ordinary failure."""
+    record = journal.begin(ctx, user_input)
+    result = _run(ctx, user_input, record)
+    journal.write(record, result)
+    return result
+
+
+def _run(ctx: ChatContext, user_input: str, record: dict) -> TurnResult:
+    """The pipeline itself. Split from `ask` so every exit is still journalled."""
 
     # 1. Firewall / intent analysis. Fails closed. Also resolves follow-ups
     #    like "and last month?" into a standalone question.
     try:
-        verdict = guard.analyze(ctx, user_input)
+        with journal.timed(record, "guard"):
+            verdict = guard.analyze(ctx, user_input)
     except providers.ProviderRateLimited as exc:
         # Recoverable by waiting, so not a setup_error -- no need to send the
         # user back through the wizard.
@@ -67,7 +76,7 @@ def ask(ctx: ChatContext, user_input: str) -> TurnResult:
         return TurnResult(answer=verdict.message, stage=Stage.DONE, verdict=verdict)
 
     if verdict.is_more:
-        return next_page(ctx, verdict=verdict)
+        return next_page(ctx, verdict=verdict, record=record)
 
     if verdict.is_blocked:
         return TurnResult(answer=verdict.message, blocked=True, stage=Stage.GUARD, verdict=verdict)
@@ -82,7 +91,8 @@ def ask(ctx: ChatContext, user_input: str) -> TurnResult:
     #    describing a whole database on every message is neither affordable nor
     #    accurate, and asking the user to choose is asking the wrong person.
     try:
-        route = table_router.choose(ctx, snapshot, verdict.clean_query)
+        with journal.timed(record, "route"):
+            route = table_router.choose(ctx, snapshot, verdict.clean_query)
     except providers.ProviderRateLimited as exc:
         return TurnResult(answer=exc.message, stage=Stage.ROUTE, verdict=verdict)
     except providers.ProviderError as exc:
@@ -111,7 +121,8 @@ def ask(ctx: ChatContext, user_input: str) -> TurnResult:
 
     # 3. Cleaned question + routed schema -> validated read-only SQL.
     try:
-        safe = sql_writer.write_sql(ctx, verdict.clean_query, schema_block)
+        with journal.timed(record, "sql"):
+            safe = sql_writer.write_sql(ctx, verdict.clean_query, schema_block)
     except SchemaCannotAnswer:
         return TurnResult(answer=NO_SCHEMA_MATCH, stage=Stage.SQL, verdict=verdict)
     except UnsafeSQLError as exc:
@@ -128,7 +139,8 @@ def ask(ctx: ChatContext, user_input: str) -> TurnResult:
 
     # 4. Execute against a read-only connection.
     try:
-        rows = _execute(safe.sql)
+        with journal.timed(record, "execute"):
+            rows = _execute(safe.sql)
     except SchemaOutOfDate:
         # The database just told us the snapshot is wrong -- the most reliable
         # staleness signal there is. Drop it and let the user retry; answering
@@ -146,7 +158,8 @@ def ask(ctx: ChatContext, user_input: str) -> TurnResult:
         )
 
     total = _total_rows(safe, rows, offset=0)
-    answer = responder.respond(ctx, user_input, rows, shown=len(rows), total=total, offset=0)
+    with journal.timed(record, "respond"):
+        answer = responder.respond(ctx, user_input, rows, shown=len(rows), total=total, offset=0)
 
     ctx.record(
         Turn(
@@ -196,14 +209,28 @@ def _execute(sql: str) -> list[dict]:
     return datasource_service.run_select(schema_cache.dsn(), sql)
 
 
-def next_page(ctx: ChatContext, verdict: Verdict | None = None) -> TurnResult:
+def next_page(
+    ctx: ChatContext, verdict: Verdict | None = None, record: dict | None = None
+) -> TurnResult:
     """Continue the previous list.
 
     Reached two ways: the user asks in words and the guard returns MORE, or they
     press the button and `/api/chat/more` calls this directly. Either way no
     routing and no SQL generation happens -- the stored query is re-run at the
     next offset, so continuing a list costs one model call instead of three.
+
+    `record` arrives only from `ask`, which journals the turn itself. The button
+    path has no record, so this opens and writes its own.
     """
+    if record is None:
+        own = journal.begin(ctx, NEXT_PAGE_LABEL, kind="more")
+        result = _paginate(ctx, verdict, own)
+        journal.write(own, result)
+        return result
+    return _paginate(ctx, verdict, record)
+
+
+def _paginate(ctx: ChatContext, verdict: Verdict | None, record: dict) -> TurnResult:
     page = ctx.last_page
     if page is None:
         return TurnResult(answer=NOTHING_TO_CONTINUE, stage=Stage.GUARD, verdict=verdict)
@@ -225,7 +252,8 @@ def next_page(ctx: ChatContext, verdict: Verdict | None = None) -> TurnResult:
     log.info("next page: offset=%d of %s", offset, page.total)
 
     try:
-        rows = _execute(sql)
+        with journal.timed(record, "execute"):
+            rows = _execute(sql)
     except SchemaOutOfDate:
         schema_cache.invalidate()
         return TurnResult(answer=SCHEMA_CHANGED, stage=Stage.EXECUTE, verdict=verdict, sql=sql)
@@ -238,9 +266,10 @@ def next_page(ctx: ChatContext, verdict: Verdict | None = None) -> TurnResult:
         )
 
     total = page.total if page.total is not None else _total_rows(query, rows, offset)
-    answer = responder.respond(
-        ctx, page.question, rows, shown=len(rows), total=total, offset=offset
-    )
+    with journal.timed(record, "respond"):
+        answer = responder.respond(
+            ctx, page.question, rows, shown=len(rows), total=total, offset=offset
+        )
     ctx.record(
         Turn(
             question=page.question,

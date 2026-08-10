@@ -114,6 +114,19 @@ class FakeProvider:
         return next((c for c in self.calls if needle in c["system"]), None)
 
 
+@pytest.fixture(autouse=True)
+def journal_to_nowhere(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
+    """Keep the question journal out of the repository.
+
+    It is on by default, so without this a test run appends a few dozen fake
+    turns to the operator's real `data/questions.jsonl` -- and a golden question
+    set assembled from that file would be half test fixtures.
+    """
+    from src.chat.config import chat_settings
+
+    monkeypatch.setattr(chat_settings, "JOURNAL_PATH", str(tmp_path / "questions.jsonl"))
+
+
 @pytest.fixture
 def provider(monkeypatch: pytest.MonkeyPatch) -> FakeProvider:
     fake = FakeProvider()

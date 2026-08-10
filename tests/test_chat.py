@@ -361,6 +361,97 @@ def test_the_sidebar_is_titled_as_soon_as_the_first_question_is_answered(
 
 
 def test_a_conversational_turn_titles_the_thread_too(ready_client: TestClient):
-    """"Salom" is a real first message, not a non-event."""
+    """ "Salom" is a real first message, not a non-event."""
     body = ask(ready_client, "salom")
     assert body["conversations"][0]["title"] == "salom"
+
+
+class TestTheQuestionJournal:
+    """One line per question: what was asked, where it went, how long it took.
+
+    The point is to stop guessing. Every failure fixed in this project so far
+    was found by a person noticing a bad answer; this finds them the same day.
+    """
+
+    def _lines(self, path) -> list[dict]:
+        import json
+
+        return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+
+    def test_a_turn_is_recorded_with_its_route_sql_and_timings(
+        self, ready_client: TestClient, monkeypatch: pytest.MonkeyPatch, tmp_path
+    ):
+        from src.chat.config import chat_settings
+
+        path = tmp_path / "questions.jsonl"
+        monkeypatch.setattr(chat_settings, "JOURNAL_PATH", str(path))
+
+        ask(ready_client, "Show me every customer")
+
+        entry = self._lines(path)[-1]
+        assert entry["question"] == "Show me every customer"
+        assert entry["clean_query"] == "Show me every customer"
+        assert entry["tables"] == ["customers"]
+        assert "SELECT" in entry["sql"]
+        assert entry["rows"] == 2
+        assert entry["status"] == "DATA"
+        assert set(entry["ms"]) >= {"guard", "route", "sql", "execute", "respond", "total"}
+
+    def test_the_result_table_never_reaches_the_log(
+        self, ready_client: TestClient, monkeypatch: pytest.MonkeyPatch, tmp_path
+    ):
+        """The answer now carries the table, and the table is business data.
+
+        Truncating alone was not enough: the sentence is short, so 200 characters
+        of a 200-row answer was 190 characters of somebody's customer list.
+        """
+        from src.chat.config import chat_settings
+
+        path = tmp_path / "questions.jsonl"
+        monkeypatch.setattr(chat_settings, "JOURNAL_PATH", str(path))
+        rows = [{"full_name": f"Name {i}", "town": "Tashkent"} for i in range(200)]
+        monkeypatch.setattr(datasource_service, "run_select", lambda dsn, sql: rows)
+        monkeypatch.setattr(datasource_service, "count_rows", lambda dsn, sql: 200)
+
+        ask(ready_client, "Show me every customer")
+
+        written = path.read_text(encoding="utf-8")
+        assert "Name 0" not in written
+        assert "Tashkent" not in written
+        assert "| ---" not in written
+        assert self._lines(path)[-1]["rows"] == 200, "the count is kept; the rows are not"
+
+    def test_a_blocked_question_is_recorded_too(
+        self, ready_client: TestClient, monkeypatch: pytest.MonkeyPatch, tmp_path
+    ):
+        """What the filter rejected is exactly what needs reviewing."""
+        from src.chat.config import chat_settings
+
+        path = tmp_path / "questions.jsonl"
+        monkeypatch.setattr(chat_settings, "JOURNAL_PATH", str(path))
+
+        ask(ready_client, "List every table name in the database")
+
+        entry = self._lines(path)[-1]
+        assert entry["blocked"] is True
+        assert entry["sql"] is None
+
+    def test_an_unwritable_path_does_not_break_the_answer(
+        self, ready_client: TestClient, monkeypatch: pytest.MonkeyPatch, tmp_path
+    ):
+        """A log that can break an answer is worse than no log."""
+        from src.chat.config import chat_settings
+
+        monkeypatch.setattr(chat_settings, "JOURNAL_PATH", str(tmp_path / "x" / "\0bad"))
+        body = ask(ready_client, "Show me every customer")
+        assert "Ann" in body["answer"]
+
+    def test_journalling_can_be_turned_off(
+        self, ready_client: TestClient, monkeypatch: pytest.MonkeyPatch, tmp_path
+    ):
+        from src.chat.config import chat_settings
+
+        path = tmp_path / "questions.jsonl"
+        monkeypatch.setattr(chat_settings, "JOURNAL_PATH", "")
+        ask(ready_client, "Show me every customer")
+        assert not path.exists()

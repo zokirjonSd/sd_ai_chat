@@ -9,3 +9,6 @@ build/
 dist/
 .DS_Store
 .idea/
+
+# The question journal — the operator's own data, not the project's.
+data/questions.jsonl
