@@ -591,3 +591,108 @@ class TestCorrectingAQueryTheDatabaseRejected:
         entry = json.loads(path.read_text(encoding="utf-8").splitlines()[-1])
         assert entry["retried"] is True
         assert "sql_retry" in entry["ms"]
+
+
+class TestAskingWhatAValueLooksLike:
+    """The agent checks the spelling of a name before filtering on it.
+
+    Without this, "Pryamoy pradaja" against a column holding `Прямой прадажа`
+    returns nothing, and nothing is reported as "there are none" -- confident,
+    well-phrased, and wrong.
+    """
+
+    def _agent_asks_once(self, provider: FakeProvider, monkeypatch: pytest.MonkeyPatch):
+        """The SQL agent asks for a lookup on its first call, then writes SQL."""
+        real = provider.complete
+        seen: list[str] = []
+
+        def complete(*, system, user, **kw):
+            if "SQL Developer" in system:
+                seen.append(user)
+                if len(seen) == 1:
+                    return "LOOKUP: customers.full_name ~ pradaja"
+                return "SELECT full_name FROM customers LIMIT 10"
+            return real(system=system, user=user, **kw)
+
+        monkeypatch.setattr(provider, "complete", complete)
+        return seen
+
+    def test_the_real_values_go_back_to_the_agent(
+        self, ready_client: TestClient, provider: FakeProvider, monkeypatch: pytest.MonkeyPatch
+    ):
+        seen = self._agent_asks_once(provider, monkeypatch)
+        monkeypatch.setattr(
+            datasource_service,
+            "run_select",
+            lambda dsn, sql: [{"full_name": "Pryamoy pradaja LLC"}],
+        )
+
+        body = ask(ready_client, "Pryamoy pradaja customer orders")
+
+        assert len(seen) == 2, "asked once, then wrote the query"
+        assert "<lookup_result>" in seen[1]
+        assert "Pryamoy pradaja LLC" in seen[1], "the value as the database spells it"
+        assert body["blocked"] is False
+
+    def test_the_lookup_query_is_built_in_code_not_by_the_agent(
+        self, ready_client: TestClient, provider: FakeProvider, monkeypatch: pytest.MonkeyPatch
+    ):
+        """Nothing the model wrote is executed -- it named a column, not a query."""
+        self._agent_asks_once(provider, monkeypatch)
+        ran: list[str] = []
+
+        def run(dsn, sql):
+            ran.append(sql)
+            return [{"full_name": "Pryamoy pradaja LLC"}]
+
+        monkeypatch.setattr(datasource_service, "run_select", run)
+        ask(ready_client, "Pryamoy pradaja customer orders")
+
+        assert ran[0].startswith("SELECT DISTINCT `full_name` FROM `customers`")
+        assert "LIKE '%pradaja%'" in ran[0]
+
+    def test_it_asks_once_and_not_twice(
+        self, ready_client: TestClient, provider: FakeProvider, monkeypatch: pytest.MonkeyPatch
+    ):
+        """A lookup cannot answer itself with another lookup."""
+        real = provider.complete
+        calls: list[str] = []
+
+        def always_asks(*, system, user, **kw):
+            if "SQL Developer" in system:
+                calls.append(user)
+                return "LOOKUP: customers.full_name ~ pradaja"
+            return real(system=system, user=user, **kw)
+
+        monkeypatch.setattr(provider, "complete", always_asks)
+        monkeypatch.setattr(datasource_service, "run_select", lambda dsn, sql: [])
+
+        body = ask(ready_client, "Pryamoy pradaja customer orders")
+
+        assert len(calls) == 2, "the second reply is treated as SQL, not as another request"
+        assert body["blocked"] is True, "and a LOOKUP line is not valid SQL"
+
+    def test_the_lookup_is_recorded_in_the_journal(
+        self,
+        ready_client: TestClient,
+        provider: FakeProvider,
+        monkeypatch: pytest.MonkeyPatch,
+        tmp_path,
+    ):
+        import json
+
+        from src.chat.config import chat_settings
+
+        path = tmp_path / "questions.jsonl"
+        monkeypatch.setattr(chat_settings, "JOURNAL_PATH", str(path))
+        self._agent_asks_once(provider, monkeypatch)
+        monkeypatch.setattr(
+            datasource_service,
+            "run_select",
+            lambda dsn, sql: [{"full_name": "Pryamoy pradaja LLC"}],
+        )
+
+        ask(ready_client, "Pryamoy pradaja customer orders")
+
+        entry = json.loads(path.read_text(encoding="utf-8").splitlines()[-1])
+        assert entry["lookup"] == "customers.full_name"

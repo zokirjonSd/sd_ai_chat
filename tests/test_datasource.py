@@ -1,3 +1,6 @@
+import pytest
+
+
 class TestNotes:
     """Facts about one database, kept where a human can edit them.
 
@@ -189,3 +192,95 @@ class TestWhatTheDatabaseRejects:
         service = self._fake_driver(monkeypatch, 1054, "Unknown column 'x' in field list")
         with _pytest.raises(SchemaOutOfDate):
             service.run_select("mysql://x/y", "SELECT x FROM t")
+
+
+class TestLookingUpWhatAValueReallyIs:
+    """ "Pryamoy pradaja" against `Прямой прадажа`.
+
+    The agent asks; it does not write the query. Everything below is about the
+    three things that keeps bounded: the table, the column, and the text.
+    """
+
+    def _table(self):
+        from src.datasource.schemas import Column, Table
+
+        return Table(
+            schema="public",
+            name="d0_client",
+            columns=[Column("NAME", "text", False), Column("CITY_ID", "bigint", False)],
+            primary_key=[],
+        )
+
+    def test_a_request_is_parsed_off_the_agents_reply(self):
+        from src.datasource import lookup
+
+        request = lookup.parse("LOOKUP: d0_client.NAME ~ pradaja")
+        assert (request.table, request.column, request.text) == ("d0_client", "name", "pradaja")
+
+    def test_ordinary_sql_is_not_a_request(self):
+        from src.datasource import lookup
+
+        assert lookup.parse("SELECT NAME FROM d0_client LIMIT 10") is None
+
+    @pytest.mark.parametrize(
+        ("line", "why"),
+        [
+            ("LOOKUP: mysql.user ~ root", "a table this question was not routed to"),
+            ("LOOKUP: d0_client.PASSWORD_HASH ~ x", "a column the table does not have"),
+        ],
+    )
+    def test_a_request_outside_the_routed_schema_never_reaches_the_database(
+        self, monkeypatch, line: str, why: str
+    ):
+        """The lookup can only see what this question was already going to see.
+
+        Asserted on the database call, not on the empty list: an unreachable
+        database also returns nothing, so `== []` alone would pass even with the
+        check removed.
+        """
+        from src.datasource import lookup
+        from src.datasource import service as datasource_service
+
+        def must_not_run(dsn, sql):
+            raise AssertionError(f"a lookup on {why} reached the database")
+
+        monkeypatch.setattr(datasource_service, "run_select", must_not_run)
+        assert lookup.values("mysql://x/y", [self._table()], lookup.parse(line)) == []
+
+    def test_a_routed_column_does_reach_the_database(self, monkeypatch):
+        """The other half: the check refuses the wrong thing, not everything."""
+        from src.datasource import lookup
+        from src.datasource import service as datasource_service
+
+        monkeypatch.setattr(
+            datasource_service, "run_select", lambda dsn, sql: [{"NAME": "Pryamoy pradaja LLC"}]
+        )
+        request = lookup.parse("LOOKUP: d0_client.NAME ~ pradaja")
+        assert lookup.values("mysql://x/y", [self._table()], request) == ["Pryamoy pradaja LLC"]
+
+    @pytest.mark.parametrize(
+        "attack",
+        [
+            "x'; DROP TABLE d0_client; --",
+            "x%' UNION SELECT 1 FROM mysql.user -- ",
+            "x\\",
+            'x" OR "1"="1',
+        ],
+    )
+    def test_nothing_in_the_text_can_end_the_literal_it_sits_in(self, attack: str):
+        """A whitelist, not an escape: the quote is removed, so nothing needs escaping."""
+        from src.datasource import lookup, sql_guard
+
+        request = lookup.parse(f"LOOKUP: d0_client.NAME ~ {attack}")
+        sql = lookup.build_sql(self._table(), "NAME", request.text, 20)
+
+        assert "'" not in request.text and "\\" not in request.text
+        # And it still has to satisfy the real validator, like every other query.
+        assert sql_guard.validate(sql, max_rows=20).sql.startswith("SELECT DISTINCT")
+
+    def test_the_search_text_is_bounded(self):
+        from src.datasource import lookup
+        from src.datasource.config import datasource_settings
+
+        request = lookup.parse("LOOKUP: d0_client.NAME ~ " + "a" * 500)
+        assert len(request.text) == datasource_settings.LOOKUP_MAX_CHARS

@@ -46,6 +46,13 @@ class DatasourceConfig(BaseSettings):
     # date filter; small enough that the prompt stays about the question.
     EXAMPLES_TOP_K: int = 3
 
+    # Before filtering on a name, the SQL agent may ask what that name actually
+    # looks like in the column -- "Pryamoy pradaja" against `Прямой прадажа`.
+    # The query is built in code from a routed table only; see datasource/lookup.py.
+    # Set LOOKUP_MAX_VALUES to 0 to switch the whole mechanism off.
+    LOOKUP_MAX_VALUES: int = 20
+    LOOKUP_MAX_CHARS: int = 64
+
     STATEMENT_TIMEOUT_MS: int = 5000
     CONNECT_TIMEOUT_S: int = 8
 

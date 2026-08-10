@@ -8,8 +8,9 @@ from __future__ import annotations
 
 from src.agents import base, prompts
 from src.agents.config import agents_settings
-from src.agents.exceptions import SchemaCannotAnswer
+from src.agents.exceptions import NeedsLookup, SchemaCannotAnswer
 from src.datasource import examples, notes, sql_guard
+from src.datasource import lookup as datasource_lookup
 from src.datasource.config import datasource_settings
 from src.datasource.schemas import SafeQuery
 from src.sessions.models import ChatContext
@@ -48,7 +49,11 @@ def retry_block(failed_sql: str, error: str) -> str:
 
 
 def build_user_content(
-    ctx: ChatContext, clean_query: str, schema_block: str, retry: str = ""
+    ctx: ChatContext,
+    clean_query: str,
+    schema_block: str,
+    retry: str = "",
+    lookup: str = "",
 ) -> str:
     """The routed schema, worked examples, prior question/SQL pairs, then the question.
 
@@ -64,26 +69,62 @@ def build_user_content(
     )
     return (
         f"<schema>\n{schema_block}\n</schema>\n\n"
-        f"{notes.block()}{examples.block(clean_query)}{history}{retry}{clean_query}"
+        f"{notes.block()}{examples.block(clean_query)}{history}{lookup}{retry}{clean_query}"
     )
 
 
-def write_sql(ctx: ChatContext, clean_query: str, schema_block: str, retry: str = "") -> SafeQuery:
+def lookup_block(request, found: list[str]) -> str:
+    """What that name really looks like in the column, for one more attempt."""
+    if not found:
+        return (
+            f"<lookup_result>\n"
+            f"Nothing in {request.table}.{request.column} resembles "
+            f"{request.text!r}. Do not filter on it. Either answer without that "
+            f"filter if the question still makes sense, or return the ERROR line.\n"
+            f"</lookup_result>\n\n"
+        )
+    values = "\n".join(f"- {v}" for v in found)
+    return (
+        f"<lookup_result>\n"
+        f"These are the real values in {request.table}.{request.column} matching "
+        f"{request.text!r}:\n{values}\n\n"
+        f"Use one of them exactly as written. Do not ask for another lookup.\n"
+        f"</lookup_result>\n\n"
+    )
+
+
+def write_sql(
+    ctx: ChatContext,
+    clean_query: str,
+    schema_block: str,
+    retry: str = "",
+    lookup: str = "",
+    allow_lookup: bool = True,
+) -> SafeQuery:
     """Generate SQL and hand back only what passes the deterministic validator.
 
-    `retry` carries what the database said about a previous attempt. A corrected
-    query goes through `sql_guard.validate()` exactly like a first one -- the
-    retry buys another chance at being *right*, never at being allowed.
+    `retry` carries what the database said about a previous attempt, `lookup`
+    what a column really contains. Either way the result goes through
+    `sql_guard.validate()` exactly like a first attempt -- a second chance at
+    being *right*, never at being allowed.
+
+    Raises `NeedsLookup` when the agent asks what a value looks like before
+    filtering on it. `allow_lookup=False` on the follow-up call, so a lookup can
+    never answer itself with another lookup.
     """
     raw = base.call(
         ctx,
         system=build_system(),
-        user=build_user_content(ctx, clean_query, schema_block, retry),
+        user=build_user_content(ctx, clean_query, schema_block, retry, lookup),
         max_tokens=2048,
         effort=agents_settings.SQL_EFFORT,
     )
 
-    if sql_guard.strip_fences(raw).startswith(sql_guard.NO_DATA_SENTINEL):
+    cleaned = sql_guard.strip_fences(raw)
+    if cleaned.startswith(sql_guard.NO_DATA_SENTINEL):
         raise SchemaCannotAnswer
+
+    if allow_lookup and (request := datasource_lookup.parse(cleaned)):
+        raise NeedsLookup(request)
 
     return sql_guard.validate(raw, max_rows=datasource_settings.MAX_ROWS)

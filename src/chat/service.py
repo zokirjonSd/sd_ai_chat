@@ -10,7 +10,7 @@ import logging
 
 from src import providers
 from src.agents import guard, responder, sql_writer, table_router
-from src.agents.exceptions import SchemaCannotAnswer
+from src.agents.exceptions import NeedsLookup, SchemaCannotAnswer
 from src.agents.schemas import Verdict
 from src.chat import journal
 from src.chat.constants import (
@@ -23,7 +23,7 @@ from src.chat.constants import (
     Stage,
 )
 from src.chat.schemas import TurnResult
-from src.datasource import schema_cache, sql_guard
+from src.datasource import lookup, schema_cache, sql_guard
 from src.datasource import service as datasource_service
 from src.datasource.config import datasource_settings
 from src.datasource.exceptions import (
@@ -139,7 +139,24 @@ def _run(ctx: ChatContext, user_input: str, record: dict) -> TurnResult:
     # 3. Cleaned question + routed schema -> validated read-only SQL.
     try:
         with journal.timed(record, "sql"):
-            safe = sql_writer.write_sql(ctx, verdict.clean_query, schema_block)
+            try:
+                safe = sql_writer.write_sql(ctx, verdict.clean_query, schema_block)
+            except NeedsLookup as asked:
+                # The agent would rather see what a name looks like in the column
+                # than guess it. "Pryamoy pradaja" against `Прямой прадажа` used
+                # to come back as a confident "there is nothing".
+                #
+                # It asked; it did not write the query. The SELECT is built in
+                # code from a table this question was already routed to.
+                record["lookup"] = f"{asked.request.table}.{asked.request.column}"
+                found = lookup.values(schema_cache.dsn(), route.tables, asked.request)
+                safe = sql_writer.write_sql(
+                    ctx,
+                    verdict.clean_query,
+                    schema_block,
+                    lookup=sql_writer.lookup_block(asked.request, found),
+                    allow_lookup=False,
+                )
     except SchemaCannotAnswer:
         return TurnResult(answer=NO_SCHEMA_MATCH, stage=Stage.SQL, verdict=verdict)
     except UnsafeSQLError as exc:

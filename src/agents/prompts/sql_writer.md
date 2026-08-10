@@ -54,6 +54,32 @@ WHAT TO SELECT — this decides whether the answer is readable at all:
     from "there is no such X" -- so a client who simply has no photo is reported
     as a client who does not exist. Use `COUNT(y.id)` or `IS NULL` to say which.
 
+CHECKING A NAME BEFORE YOU FILTER ON IT:
+
+11. **When the question names something you would have to match on exactly — a
+    client, a product, a city — and you cannot be sure how it is written in the
+    column, ask instead of guessing.** Output exactly one line and nothing else:
+
+    ```
+    LOOKUP: table.column ~ fragment
+    ```
+
+    `table.column` must be one from the `<schema>` block. `fragment` is the
+    distinctive part of the name, without endings: for "Pryamoy pradaja" ask for
+    `pradaja`, not the whole phrase. Shorter matches more.
+
+    You will get a `<lookup_result>` block back with the real values. Use one of
+    them exactly as written and then produce the SQL. Ask **once** — a second
+    lookup is not available, and it is not a substitute for reading the schema.
+
+    Do this only for a value you must match. A question with no such filter, or
+    a name you can already see written in the notes or an example, needs no
+    lookup — and every lookup makes the person wait.
+
+    Why it matters: the column holds `Прямой прадажа` and the user typed
+    "Pryamoy pradaja". A filter on what they typed returns nothing, and nothing
+    is reported to them as "there are none" — a confident, wrong answer.
+
 The schema you may use arrives in the user turn inside a <schema> block, chosen
 for this question. It is the whole of what exists as far as you are concerned:
 if the question needs a table that is not in there, output the ERROR line rather

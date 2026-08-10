@@ -6,6 +6,25 @@ import re
 
 NO_DATA_SENTINEL = "ERROR: Data not available in schema."
 
+# How the SQL agent asks what a value actually looks like in the database,
+# instead of guessing it: `LOOKUP: d0_client.NAME ~ pradaja`.
+#
+# It asks; it does not write the query. The SELECT is built in code from a
+# routed table and column, with the search text reduced to a safe character set,
+# so nothing the model produced is executed. See src/datasource/lookup.py.
+LOOKUP_SENTINEL = "LOOKUP:"
+LOOKUP_RE = re.compile(
+    r"^\s*LOOKUP:\s*(?P<table>[A-Za-z_][A-Za-z0-9_]*)\s*\.\s*"
+    r"(?P<column>[A-Za-z_][A-Za-z0-9_]*)\s*~\s*(?P<text>.+?)\s*$",
+    re.M,
+)
+
+# Everything a search fragment may contain. A whitelist rather than an escape:
+# a quote or a backslash is *removed*, so there is nothing left to escape wrong.
+# Letters of any alphabet survive, which is the point -- the names being looked
+# for are Uzbek and Russian.
+LOOKUP_SAFE_CHARS = re.compile(r"[^\w\s.\-]", re.UNICODE)
+
 # Anything that is not a read. `WITH` is allowed only when it resolves to a
 # SELECT, which is checked separately (a CTE can hide `INSERT ... RETURNING`).
 #
